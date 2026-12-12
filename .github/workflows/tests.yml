@@ -1,0 +1,42 @@
+# Tests for pull requests and branches other than main (main is tested inside deploy.yml before anything is uploaded).
+name: tests
+on:
+  pull_request:
+  push:
+    branches-ignore: [main]
+jobs:
+  accounts:
+    runs-on: ubuntu-latest
+    defaults: { run: { working-directory: accounts } }
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with: { node-version: "22", cache: npm, cache-dependency-path: accounts/package-lock.json }
+      - run: npm ci
+      - run: npm test
+      - run: npm run build
+      - run: npm run check
+  setup:
+    runs-on: ubuntu-latest
+    defaults: { run: { working-directory: setup } }
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with: { node-version: "22", cache: npm, cache-dependency-path: setup/package-lock.json }
+      # the Home week Excel is made by server/home/home_xlsm.py (openpyxl)
+      - uses: actions/setup-python@v5
+        with: { python-version: "3.12" }
+      - run: pip install openpyxl
+      - run: npm ci
+      - run: npm run check
+      - run: npm test
+      - run: npm run build
+  compare:
+    runs-on: ubuntu-latest
+    defaults: { run: { working-directory: compare } }
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with: { python-version: "3.12" }
+      - run: pip install -r requirements.txt
+      - run: python -m pytest -q

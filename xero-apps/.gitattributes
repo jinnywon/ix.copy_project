@@ -1,0 +1,2 @@
+# Windows batch files must keep CRLF when the deploy (Linux) checks them out — cmd can mis-read labels with LF.
+*.bat text eol=crlf

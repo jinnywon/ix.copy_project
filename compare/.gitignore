@@ -1,0 +1,18 @@
+# 실제 데이터는 절대 커밋하지 않는다 (규칙 파일과 테스트 픽스처만 예외)
+*.xlsx
+!rules/rules.xlsx
+!tests/fixtures/*.xlsx
+*.xlsm
+*.csv
+
+__pycache__/
+*.pyc
+.pytest_cache/
+.streamlit/secrets.toml
+.venv/
+venv/
+.env
+*.log
+
+# Xero 연결 토큰 (로컬 실행 시)
+data/

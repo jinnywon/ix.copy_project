@@ -1,0 +1,46 @@
+name: Build userscript
+
+on:
+  push:
+    branches: [ main ]
+    paths: [ 'Timeless_App.html' ]
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '20'
+
+      - name: Cache puppeteer + node_modules
+        uses: actions/cache@v4
+        with:
+          path: |
+            ~/.cache/puppeteer
+            node_modules
+          key: puppeteer22-v3-${{ runner.os }}
+
+      - name: Install puppeteer
+        run: npm i puppeteer@22
+
+      - name: Generate xero-bar.code.js
+        run: node build.js
+
+      - name: Commit result
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add xero-bar.code.js
+          if git diff --staged --quiet; then
+            echo "No change to xero-bar.code.js"
+          else
+            git commit -m "Auto-build xero-bar.code.js [skip ci]"
+            git push
+          fi

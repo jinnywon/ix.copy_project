@@ -1,0 +1,23 @@
+node_modules
+.next
+out
+next-env.d.ts
+*.tsbuildinfo
+
+# 비밀값은 절대 커밋하지 않는다
+.env
+.env.*
+!.env.example
+
+# 실제 고객 파일
+*.xlsx
+*.xls
+*.pdf
+*.csv
+*.log
+
+# 작업 기록 (Xero 쓰기 로그)
+data/
+
+# growth workbook inputs (Xero data)
+- growth/_inputs/

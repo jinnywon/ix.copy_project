@@ -1,0 +1,20 @@
+node_modules
+dist
+.DS_Store
+server/public
+vite.config.ts.*
+*.tar.gz
+
+# 토큰·업로드·실제 고객 파일은 절대 커밋하지 않는다
+data/
+uploads/
+attached_assets/
+private/
+*.xlsx
+*.xls
+*.pdf
+*.docx
+*.msg
+*.eml
+.env
+*.log

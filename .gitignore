@@ -1,0 +1,11 @@
+# Each app has its own .gitignore (accounts/, setup/, compare/). Secrets never go in git.
+.env
+.env.*
+!.env.example
+node_modules/
+
+# owner PC log of the 10-minute auto upload (xero-apps/auto-publish.ps1)
+xero-apps/auto-publish.log
+
+# per-PC text shortcuts of the OUTLOOK bar (xero-apps/OUTLOOK_bar.ahk) - never shared
+xero-apps/shortcuts.txt

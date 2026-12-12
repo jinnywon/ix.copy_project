@@ -1,0 +1,42 @@
+# 이슈나 PR 댓글에 @claude 를 적으면 Claude 가 저장소 안에서 고치고 PR 을 만든다.
+# Compare 화면의 직원 피드백은 본문에 @claude 를 붙인 이슈로 들어온다 (compare/margin_engine/feedback.py).
+# 필요한 시크릿: ANTHROPIC_API_KEY  (Settings → Secrets and variables → Actions)
+name: claude
+on:
+  issue_comment:
+    types: [created]
+  pull_request_review_comment:
+    types: [created]
+  issues:
+    types: [opened, assigned]
+  pull_request_review:
+    types: [submitted]
+jobs:
+  claude:
+    if: |
+      (github.event_name == 'issue_comment' && contains(github.event.comment.body, '@claude')) ||
+      (github.event_name == 'pull_request_review_comment' && contains(github.event.comment.body, '@claude')) ||
+      (github.event_name == 'pull_request_review' && contains(github.event.review.body, '@claude')) ||
+      (github.event_name == 'issues' && (contains(github.event.issue.body, '@claude') || contains(github.event.issue.title, '@claude')))
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+      pull-requests: write
+      issues: write
+      id-token: write
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 1
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - run: pip install -r compare/requirements.txt
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+      - uses: anthropics/claude-code-action@v1
+        with:
+          anthropic_api_key: ${{ secrets.ANTHROPIC_API_KEY }}
+          # 읽기 전용 도구(tail/head/grep/ls/cat): 테스트 결과를 줄여 보는 명령이 막혀 테스트를 못 돌린 적이 있음 (#6, 13 Oct 2026)
+          claude_args: "--allowedTools Bash(cd *),Bash(python -m pytest*),Bash(python *),Bash(npm ci*),Bash(npm test*),Bash(npm run *),Bash(tail *),Bash(head *),Bash(grep *),Bash(ls *),Bash(cat *),Read,Edit,Write,Glob,Grep"
