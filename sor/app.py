@@ -1,6 +1,8 @@
 """SOR local quote register. Requires Python 3.9+ (standard library only)."""
 
 import argparse
+import graph_mail
+import mail_intake
 import hashlib
 import json
 import re
@@ -20,7 +22,7 @@ REVISION = 5
 TEAMS = ("S1", "S2", "S3", "S4", "S5")
 OPTIONAL_QUOTE_FIELDS = {
     "strata_company": 250, "strata_manager": 120, "strata_email": 254,
-    "request_number": 80,
+    "request_number": 80, "description": 4000,
 }
 SP_NUMBER = re.compile(r"(?<![a-z0-9])sp[\s#-]*(demo[\s-]*)?([0-9]+)\b(?!-\d)", re.IGNORECASE)
 DASHES = str.maketrans(dict.fromkeys("‐‑‒–—−", "-"))
@@ -33,6 +35,7 @@ TEXT_FIELDS = {
 COLLECTIONS = {"/api/quotes": "quotes"}
 ASSETS = {
     "/": ("index.html", "text/html"),
+    "/mail-review.js": ("mail-review.js", "text/javascript"),
     "/common.js": ("common.js", "text/javascript"),
     "/kakao-draft.js": ("kakao-draft.js", "text/javascript"),
     "/file-draft.js": ("file-draft.js", "text/javascript"),
@@ -82,6 +85,7 @@ def initialize(path):
             sent_date TEXT NOT NULL, approved_date TEXT NOT NULL,
             approved INTEGER NOT NULL CHECK (approved IN (0, 1))
         )""")
+        mail_intake.initialize(db)
         columns = {row["name"] for row in db.execute("PRAGMA table_info(quotes)")}
         for field in OPTIONAL_QUOTE_FIELDS:
             if field not in columns:
@@ -195,6 +199,15 @@ class Handler(BaseHTTPRequestHandler):
             if not (ROOT / name).is_file():
                 return self.respond(503, {"error": "File reader is unavailable. Run npm ci in the sor folder."})
             return self.respond(200, (ROOT / name).read_bytes(), mime)
+        if path == "/api/mail":
+            with closing(connect(self.server.db_path)) as db:
+                items = [dict(row) for row in db.execute("""SELECT id,team,subject,body,link,draft,reasons,candidate
+                        FROM mail_items WHERE status='review' ORDER BY id DESC""")]
+                sources = [dict(row) for row in db.execute("SELECT quote_id,subject,link FROM mail_items WHERE quote_id IS NOT NULL")]
+            for item in items:
+                for field in ("draft","reasons"):
+                    item[field] = json.loads(item[field])
+            return self.respond(200, {"status":self.server.mail_status,"items":items,"sources":sources})
         if path == "/api/health":
             return self.respond(200, {"app": APP_ID, "revision": REVISION})
         if path.startswith("/api/quotes/"):
@@ -226,7 +239,8 @@ class Handler(BaseHTTPRequestHandler):
         path = self.register_path()
         collection, _, tail = path.rpartition("/")
         table = COLLECTIONS.get(path if create else collection)
-        if not table:
+        mail_action = create and path == "/api/mail/resolve"
+        if not table and not mail_action:
             raise RequestError(404, "This record or page could not be found.")
         if self.headers.get_content_type() != "application/json":
             raise RequestError(415, "Send the request as JSON.")
@@ -240,6 +254,20 @@ class Handler(BaseHTTPRequestHandler):
         body = json.loads(self.rfile.read(length))
         if not isinstance(body, dict):
             raise RequestError(400, "Check the record data.")
+        if mail_action:
+            with closing(connect(self.server.db_path)) as db, db:
+                db.execute("BEGIN IMMEDIATE")
+                item = self.pending_mail(db, body.get("mail_id"))
+                action = body.get("action")
+                if action not in ("link","dismiss") or (action=="link" and not item["candidate"]):
+                    raise RequestError(400, "Choose an existing match or dismiss the email.")
+                linked = item["candidate"] if action=="link" else None
+                if linked:
+                    received = json.loads(item["draft"])["received_date"]
+                    db.execute("UPDATE quotes SET received_date=?,version=version+1 WHERE id=? AND received_date>?",
+                               (received,linked,received))
+                db.execute("UPDATE mail_items SET status=?,quote_id=? WHERE id=?", (action,linked,item["id"]))
+                return 200, {"saved": True}
         record_id = body.get("id") if create else tail
         if not isinstance(record_id, str) or str(UUID(record_id)) != record_id:
             raise RequestError(400, "The record ID is invalid.")
@@ -252,7 +280,10 @@ class Handler(BaseHTTPRequestHandler):
                 if all(existing[key] == value for key, value in values.items()):
                     return 200, record(existing)
                 raise RequestError(409, "This record has already been saved. Open it from the list.")
-            if create and table == "quotes":
+            mail_id = body.get("mail_id") if create else None
+            if mail_id is not None:
+                self.pending_mail(db, mail_id)
+            if create and table == "quotes" and mail_id is None:
                 # Check under the same write lock as the insert, after handling same-ID retries.
                 review = quote_review(db, values["number"], values["site"], values.get("request_number", ""))
                 if review["matches"] and body.get("review_token") != review["review_token"]:
@@ -272,8 +303,18 @@ class Handler(BaseHTTPRequestHandler):
                 db.execute(f"UPDATE {table} SET {assignments}, version = version + 1 WHERE id = ?",
                            (*values.values(), record_id))
                 status = 200
+            if mail_id is not None:
+                db.execute("UPDATE mail_items SET status='registered',quote_id=? WHERE id=?",(record_id,mail_id))
             result = record(db.execute(query, (record_id,)).fetchone())
         return status, result
+
+    def pending_mail(self, db, mail_id):
+        if type(mail_id) is not int:
+            raise RequestError(400, "Select a review item.")
+        item = db.execute("SELECT * FROM mail_items WHERE id=? AND status='review'", (mail_id,)).fetchone()
+        if item is None:
+            raise RequestError(409, "Another reviewer already handled this email.")
+        return item
 
     def handle_save(self):
         try:
@@ -301,6 +342,7 @@ def main():
         server.frontend_port = args.frontend_port or server.server_port
         server.db_path = args.database.resolve()
         initialize(server.db_path)
+        graph_mail.start(server, connect)
         print(f"Open http://127.0.0.1:{server.server_port}/sor/", flush=True)
         try:
             server.serve_forever()

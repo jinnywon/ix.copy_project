@@ -165,3 +165,7 @@ input[type=checkbox] { width: 17px; height: 17px; accent-color: var(--accent-tex
   .list-head { padding: 13px; } th:first-child,td:first-child { padding-left: 12px; }
   .dialog-title,.form-body,.actions { padding-inline: 14px; } .grid { gap: 10px; }
 }
+.mail-panel { margin: 18px 0; padding: 18px; }
+.mail-panel summary { cursor: pointer; padding: 8px 0; }
+.mail-panel pre { white-space: pre-wrap; overflow-wrap: anywhere; max-height: 18rem; overflow: auto; }
+.mail-panel .edit { margin: 4px 6px 4px 0; }

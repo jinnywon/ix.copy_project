@@ -1,6 +1,8 @@
 "use strict";
 
-const fields = ["team", "number", "request_number", "site", "contact", "manager", "kind", "service",
+let selectedMail = null;
+let mailSources = [];
+const fields = ["description","team", "number", "request_number", "site", "contact", "manager", "kind", "service",
   "strata_company", "strata_manager", "strata_email", "received_date", "sent_date", "approved_date"];
 const form = byId("form");
 const filters = byId("quote-filters");
@@ -62,6 +64,14 @@ function render() {
     const site = element("td", q.site, "site");
     site.append(element("small", q.number || "No quote number"));
     if (q.request_number) site.append(element("small", "Request: " + q.request_number));
+    for (const entry of mailSources.filter(m => m.quote_id === q.id)) {
+      if (/^https:\/\//i.test(entry.link)) {
+        const a = element("a", "Outlook · " + entry.subject);
+        a.href = entry.link; a.target = "_blank"; a.rel = "noopener noreferrer";
+        site.append(element("br"), a);
+      }
+    }
+    if (q.description) site.append(element("small", q.description));
     const label = quoteStatus(q);
     const badge = element("td");
     badge.append(element("span", label, "pill " + label.toLowerCase()));
@@ -154,6 +164,11 @@ function scheduleMatchCheck(delay = 0) {
     showMatchReview();
     return;
   }
+  if (editing.mailId) {
+    editing.review = {matches: []};
+    showMatchReview();
+    return;
+  }
   const site = input("site").value.trim(), number = input("number").value.trim();
   const requestNumber = input("request_number").value.trim();
   editing.lookupError = "";
@@ -241,6 +256,13 @@ function openEditor(q = null, source = null) {
     }
     byId("chat-review").querySelector("details").open = false;
   }
+  if (!q && selectedMail) {
+    const draft = selectedMail.draft;
+    for (const name of ["team","site","description","service","request_number","received_date"]) {
+      if (name==="team" || name==="received_date" || !input(name).value) input(name).value = draft[name] || "";
+    }
+    editing.mailId = selectedMail.id;
+  }
   approvalFields();
   byId("edit-title").textContent = q ? "Edit quote" : "New quote";
   byId("save").textContent = q ? "Save changes" : "Save";
@@ -248,7 +270,7 @@ function openEditor(q = null, source = null) {
     byId("edit-title").textContent = "Review quote draft";
     byId("save").textContent = "Save quote";
   }
-  byId("sample").hidden = Boolean(q || source);
+  byId("sample").hidden = Boolean(q || source || selectedMail);
   byId("back-draft").hidden = !previousDraft || !q;
   scheduleMatchCheck();
   if (!editor.open) editor.showModal();
@@ -389,6 +411,7 @@ async function saveQuote(separate) {
     }
     if (separate) payload.review_token = editing.review.review_token;
   }
+  if (editing.mailId) payload.mail_id = editing.mailId;
   if (!isNew) payload.version = editing.version;
   saving = true;
   const read = matchRead;
@@ -409,7 +432,9 @@ async function saveQuote(separate) {
     render();
     if (editing.source?.file) fileInput.value = "";
     else if (editing.source) chatText.value = "";
+    if (editing.mailId) clearMailSelection();
     editor.close();
+    loadMail();
     byId("notice").textContent = "Quote saved.";
   } catch (err) {
     if (err.review && read === matchRead) {
