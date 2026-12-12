@@ -1,0 +1,434 @@
+"use strict";
+
+const fields = ["team", "number", "request_number", "site", "contact", "manager", "kind", "service",
+  "strata_company", "strata_manager", "strata_email", "received_date", "sent_date", "approved_date"];
+const form = byId("form");
+const filters = byId("quote-filters");
+const editor = byId("editor");
+const input = (name) => form.elements.namedItem(name);
+let quotes = [];
+let loaded = false;
+let editing = null;
+let saving = false;
+let readGeneration = 0;
+let fileRead = 0;
+let matchRead = 0;
+let matchTimer;
+let previousDraft = null;
+const pageSize = 100;
+let currentPage = 1;
+
+function searchKey(text) {
+  const value = text.normalize("NFKC").toLowerCase().trim();
+  return value.replace(/[\s#‐‑‒–—−-]+/g, "") || value;
+}
+
+function quoteStatus(q) {
+  return q.approved ? "Approved" : q.sent_date ? "Sent" : "Registered";
+}
+
+function render() {
+  const team = teamView();
+  markTeam();
+  const { query, status, from, to } = filters.elements;
+  const term = searchKey(query.value);
+  const filtering = Boolean(term || status.value || from.value || to.value);
+  const invalidRange = Boolean(from.value && to.value && from.value > to.value);
+  message("range-error", invalidRange ? "The end date must be on or after the start date." : "");
+  to.setAttribute("aria-invalid", String(invalidRange));
+  const visible = invalidRange ? [] : quotes.filter(q => {
+    if (team !== "ALL" && q.team !== team) return false;
+    if (status.value && status.value !== quoteStatus(q)) return false;
+    if (from.value || to.value) {
+      if (!q.received_date || (from.value && q.received_date < from.value) ||
+          (to.value && q.received_date > to.value)) return false;
+    }
+    return !term || [q.site, q.number, q.request_number].some(value => value && searchKey(value).includes(term));
+  });
+  byId("list-title").textContent = (team === "ALL" ? "All" : team) + " quotes";
+  byId("count").textContent = String(visible.length);
+  const pages = Math.max(1, Math.ceil(visible.length / pageSize));
+  currentPage = Math.min(currentPage, pages);
+  const start = (currentPage - 1) * pageSize;
+  const pageRows = visible.slice(start, start + pageSize);
+  byId("quote-pagination").hidden = visible.length === 0;
+  byId("page-summary").textContent = (start + 1) + "–" + (start + pageRows.length) + " of " + visible.length;
+  byId("previous-page").disabled = currentPage === 1;
+  byId("next-page").disabled = currentPage === pages;
+  const fragment = document.createDocumentFragment();
+  for (const q of pageRows) {
+    const row = document.createElement("tr");
+    row.dataset.quoteId = q.id;
+    const site = element("td", q.site, "site");
+    site.append(element("small", q.number || "No quote number"));
+    if (q.request_number) site.append(element("small", "Request: " + q.request_number));
+    const label = quoteStatus(q);
+    const badge = element("td");
+    badge.append(element("span", label, "pill " + label.toLowerCase()));
+    const actions = element("td");
+    const edit = element("button", "Edit", "edit");
+    edit.type = "button";
+    edit.setAttribute("aria-label", "Edit quote for " + q.site);
+    edit.addEventListener("click", () => openEditor(q));
+    actions.append(edit);
+    row.append(element("td", q.team), site, element("td", q.service || "—"),
+      element("td", q.manager || "Unassigned"), element("td", q.received_date || "—"), element("td", q.sent_date || "—"),
+      element("td", q.approved_date || "—"), badge, actions);
+    fragment.append(row);
+  }
+  byId("list").replaceChildren(fragment);
+  byId("table-area").hidden = visible.length === 0;
+  byId("empty").hidden = visible.length > 0 || invalidRange;
+  if (loaded) {
+    byId("empty-title").textContent = filtering ? "No matching quotes" : "No quotes yet";
+    byId("empty-text").textContent = filtering ? "Change or clear the filters to see more quotes." : "Choose New quote to enter the first request.";
+  }
+}
+
+async function refresh() {
+  const generation = ++readGeneration;
+  try {
+    const data = await api("/api/quotes");
+    if (generation !== readGeneration) return;
+    quotes = data;
+    loaded = true;
+    message("error", "");
+    render();
+  } catch (err) {
+    if (generation !== readGeneration) return;
+    message("error", err.message);
+    if (!loaded) byId("empty-title").textContent = "The records could not be loaded.";
+  }
+}
+
+function localToday() {
+  const now = new Date();
+  return [now.getFullYear(), String(now.getMonth() + 1).padStart(2, "0"),
+    String(now.getDate()).padStart(2, "0")].join("-");
+}
+
+function approvalFields() {
+  const checked = input("approved").checked;
+  input("approved_date").disabled = !checked;
+  input("approved_date").required = checked;
+}
+
+function showMatchReview() {
+  const isDraft = editing?.version === null;
+  const review = isDraft ? editing.review : null;
+  const matches = review?.matches || [];
+  const checking = isDraft && !review;
+  byId("match-panel").hidden = !checking && !matches.length;
+  byId("save").hidden = Boolean(matches.length);
+  byId("save").disabled = saving || checking;
+  byId("save-separate").hidden = !matches.length;
+  byId("save-separate").disabled = saving;
+  byId("match-retry").hidden = !isDraft || !editing.lookupError;
+  byId("match-info").textContent = editing?.lookupError || (checking ? "Checking all SOR teams…" :
+    "Compare the records below. Open an existing quote or save this as a separate request.");
+  const list = document.createDocumentFragment();
+  for (const quote of matches) {
+    const row = element("article", "", "match-row");
+    row.append(element("strong", quote.team + " · " + (quote.number || "No quote number")),
+      element("div", quote.site),
+      element("p", "Service: " + (quote.service || "—") + " · Type: " + (quote.kind || "—")),
+      element("p", "Date received: " + (quote.received_date || "—") + " · Approval: " +
+        (quote.approved ? "Approved " + quote.approved_date : "Not approved")));
+    if (quote.request_number) row.append(element("p", "Request: " + quote.request_number));
+    const action = element("button", "Open existing quote", "edit");
+    action.type = "button";
+    action.disabled = saving;
+    action.addEventListener("click", () => openMatchedQuote(quote.id));
+    const footer = element("footer");
+    footer.append(element("small", "Matched by " + quote.reasons.join(" and ")), action);
+    row.append(footer);
+    list.append(row);
+  }
+  byId("match-list").replaceChildren(list);
+}
+
+function scheduleMatchCheck(delay = 0) {
+  clearTimeout(matchTimer);
+  const read = ++matchRead;
+  if (editing?.version !== null) {
+    showMatchReview();
+    return;
+  }
+  const site = input("site").value.trim(), number = input("number").value.trim();
+  const requestNumber = input("request_number").value.trim();
+  editing.lookupError = "";
+  editing.review = site || number || requestNumber ? null : { matches: [] };
+  showMatchReview();
+  if (editing.review) return;
+  matchTimer = setTimeout(async () => {
+    try {
+      const review = await api("/api/quotes/matches?" + new URLSearchParams({ site, number, request_number: requestNumber }));
+      if (read !== matchRead) return;
+      editing.review = review;
+    } catch (err) {
+      if (read !== matchRead) return;
+      editing.lookupError = err.message;
+    }
+    showMatchReview();
+  }, delay);
+}
+
+function releaseSourceFile() {
+  const link = byId("source-file");
+  if (link.hasAttribute("href")) URL.revokeObjectURL(link.href);
+  link.removeAttribute("href");
+}
+
+async function openMatchedQuote(id) {
+  if (saving) return;
+  const read = matchRead;
+  saving = true;
+  showMatchReview();
+  try {
+    const quote = await api("/api/quotes/" + encodeURIComponent(id));
+    if (read !== matchRead) return;
+    previousDraft = { id: editing.id, source: editing.source, view: teamView(),
+      values: Object.fromEntries(fields.map(name => [name, input(name).value])), approved: input("approved").checked };
+    if (previousDraft.view !== "ALL" && previousDraft.view !== quote.team) location.hash = quote.team;
+    openEditor(quote);
+  } catch (err) {
+    message("form-error", err.message);
+  } finally {
+    saving = false;
+    showMatchReview();
+  }
+}
+
+function openEditor(q = null, source = null) {
+  fileRead++;
+  releaseSourceFile();
+  form.reset();
+  byId("original-contact").hidden = !q?.contact;
+  message("form-error", "");
+  editing = { id: q ? q.id : crypto.randomUUID(), version: q ? q.version : null, source };
+  if (q) {
+    for (const name of fields) input(name).value = q[name] ?? "";
+    input("approved").checked = q.approved;
+  } else {
+    input("team").value = teamView() === "ALL" ? "" : teamView();
+  }
+  byId("chat-review").hidden = !source;
+  const fileLink = byId("source-file");
+  fileLink.hidden = !source?.file;
+  if (source) {
+    const draft = source.mailDraft ?? parseClientQuotationRequest(source.documentText) ?? parseChatQuote(source.parseText ?? source.text);
+    input("number").value = draft.number || "";
+    input("request_number").value = draft.request_number || "";
+    const labels = { site: "site", service: "service", received_date: "date received",
+      strata_company: "strata company", strata_manager: "strata manager", strata_email: "strata email" };
+    const missing = [];
+    for (const [name, label] of Object.entries(labels)) {
+      input(name).value = draft[name] || "";
+      if (!input(name).value) missing.push(label);
+    }
+    let result = "Check the details before saving the quote.";
+    if (draft.needsMailCrop) result = "The open message could not be separated from the inbox. Upload a crop of the message or enter the details manually.";
+    else if (draft.ambiguousRequest) result = "Multiple requests found. Choose a file for one request or enter it manually.";
+    else if (draft.ambiguousSite) result = "Multiple sites found. Enter the details for this quote only.";
+    else if (source.file && !source.parseText.trim()) result = "No clear text was found. Check the original file and enter the details.";
+    else if (missing.length) result = "Check the source for " + missing.join(", ") + ".";
+    byId("chat-result").textContent = result;
+    byId("chat-original").textContent = source.text || "No text found.";
+    byId("source-summary").textContent = source.file ? "View extracted text" : "View original message";
+    if (source.file) {
+      fileLink.href = URL.createObjectURL(source.file.slice(0, source.file.size, source.mime));
+      fileLink.textContent = "Open original · " + source.file.name;
+    }
+    byId("chat-review").querySelector("details").open = false;
+  }
+  approvalFields();
+  byId("edit-title").textContent = q ? "Edit quote" : "New quote";
+  byId("save").textContent = q ? "Save changes" : "Save";
+  if (source) {
+    byId("edit-title").textContent = "Review quote draft";
+    byId("save").textContent = "Save quote";
+  }
+  byId("sample").hidden = Boolean(q || source);
+  byId("back-draft").hidden = !previousDraft || !q;
+  scheduleMatchCheck();
+  if (!editor.open) editor.showModal();
+  input("site").focus();
+}
+
+function closeEditor() {
+  if (!saving) editor.close();
+}
+
+function resetPage() {
+  currentPage = 1;
+  render();
+}
+
+window.addEventListener("hashchange", resetPage);
+filters.addEventListener("input", resetPage);
+filters.addEventListener("submit", event => event.preventDefault());
+byId("clear-filters").addEventListener("click", () => {
+  filters.reset();
+  resetPage();
+});
+byId("previous-page").addEventListener("click", () => {
+  currentPage = Math.max(1, currentPage - 1);
+  render();
+});
+byId("next-page").addEventListener("click", () => {
+  currentPage++;
+  render();
+});
+byId("new").addEventListener("click", () => openEditor());
+const chatText = byId("chat-text");
+byId("chat-example").addEventListener("click", () => {
+  chatText.value = "[Demo manager] [9:20 AM] SP DEMO-0502 (18 Example St, Demo Town)\nCould we get a gardening quote?\nDate received: 04/11/2026\nStrata company: Example Strata\nStrata manager: Casey Demo <casey@example.invalid>";
+  chatText.setCustomValidity("");
+  chatText.focus();
+});
+chatText.addEventListener("input", () => chatText.setCustomValidity(""));
+byId("chat-form").addEventListener("submit", event => {
+  event.preventDefault();
+  const original = chatText.value.trim();
+  if (!original) {
+    chatText.setCustomValidity("Paste a quote request to continue.");
+    chatText.reportValidity();
+    return;
+  }
+  openEditor(null, { text: original });
+});
+const fileInput = byId("quote-file");
+const fileStatus = byId("file-status");
+fileInput.addEventListener("change", () => { fileStatus.textContent = ""; });
+window.addEventListener("hashchange", () => { fileRead++; });
+byId("file-form").addEventListener("submit", async event => {
+  event.preventDefault();
+  const file = fileInput.files[0];
+  if (!file || fileInput.disabled) return;
+  const read = ++fileRead;
+  fileInput.disabled = true;
+  byId("read-file").disabled = true;
+  fileStatus.textContent = "Opening file…";
+  try {
+    const { readQuoteFile } = await import("/sor/file-draft.js");
+    const source = await readQuoteFile(file, text => { fileStatus.textContent = text; });
+    if (read !== fileRead || editor.open) {
+      fileStatus.textContent = "Choose Create draft from file again when you are ready.";
+      return;
+    }
+    openEditor(null, source);
+    fileStatus.textContent = "";
+  } catch (err) {
+    fileStatus.textContent = err.message;
+  } finally {
+    fileInput.disabled = false;
+    byId("read-file").disabled = false;
+  }
+});
+byId("reload").addEventListener("click", refresh);
+byId("close").addEventListener("click", closeEditor);
+byId("cancel").addEventListener("click", closeEditor);
+for (const name of ["number", "request_number", "site"]) input(name).addEventListener("input", () => scheduleMatchCheck(150));
+byId("match-retry").addEventListener("click", () => scheduleMatchCheck());
+byId("back-draft").addEventListener("click", () => {
+  if (saving || !previousDraft) return;
+  const draft = previousDraft;
+  previousDraft = null;
+  if (teamView() !== draft.view) location.hash = draft.view;
+  openEditor(null, draft.source);
+  editing.id = draft.id;
+  for (const name of fields) input(name).value = draft.values[name];
+  input("approved").checked = draft.approved;
+  approvalFields();
+  scheduleMatchCheck();
+});
+editor.addEventListener("cancel", (event) => { if (saving) event.preventDefault(); });
+editor.addEventListener("close", () => {
+  clearTimeout(matchTimer);
+  ++matchRead;
+  releaseSourceFile();
+  previousDraft = null;
+  editing = null;
+  byId("chat-original").textContent = "";
+  refresh();
+});
+input("approved").addEventListener("change", () => {
+  approvalFields();
+  input("approved_date").value = input("approved").checked ? localToday() : "";
+});
+byId("sample").addEventListener("click", () => {
+  const sample = { number: "DEMO-Q-0501", site: "SP DEMO-0501 (15 Example St, Demo Town)",
+    strata_company: "Example Strata", strata_manager: "Casey Demo", strata_email: "casey@example.invalid",
+    manager: "", kind: "Regular", service: "Cleaning",
+    received_date: "2026-11-02" };
+  for (const [name, value] of Object.entries(sample)) input(name).value = value;
+  scheduleMatchCheck();
+});
+form.addEventListener("submit", event => {
+  event.preventDefault();
+  saveQuote(false);
+});
+byId("save-separate").addEventListener("click", () => {
+  if (form.reportValidity()) saveQuote(true);
+});
+async function saveQuote(separate) {
+  if (saving) return;
+  const payload = { id: editing.id, approved: input("approved").checked };
+  for (const name of fields) payload[name] = input(name).value.trim();
+  if (!payload.site) {
+    message("form-error", "Enter an SP number or site address.");
+    input("site").focus();
+    return;
+  }
+  const isNew = editing.version === null;
+  if (isNew) {
+    if (!editing.review) return;
+    if (editing.review.matches.length && !separate) {
+      byId("save-separate").focus();
+      return;
+    }
+    if (separate) payload.review_token = editing.review.review_token;
+  }
+  if (!isNew) payload.version = editing.version;
+  saving = true;
+  const read = matchRead;
+  showMatchReview();
+  message("form-error", "");
+  try {
+    const q = await api(isNew ? "/api/quotes" : "/api/quotes/" + editing.id, {
+      method: isNew ? "POST" : "PUT", headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(payload)
+    });
+    ++readGeneration;
+    const index = quotes.findIndex(row => row.id === q.id);
+    if (index >= 0) quotes[index] = q;
+    else {
+      quotes.unshift(q);
+      currentPage = 1;
+    }
+    render();
+    if (editing.source?.file) fileInput.value = "";
+    else if (editing.source) chatText.value = "";
+    editor.close();
+    byId("notice").textContent = "Quote saved.";
+  } catch (err) {
+    if (err.review && read === matchRead) {
+      editing.review = err.review;
+      showMatchReview();
+      byId("match-panel").scrollIntoView({ block: "nearest" });
+    }
+    message("form-error", err.message);
+  } finally {
+    saving = false;
+    showMatchReview();
+  }
+}
+render();
+refresh().then(() => {
+  const id = new URLSearchParams(location.search).get("record");
+  if (!id || !loaded) return;
+  const q = quotes.find(row => row.id === id);
+  history.replaceState(null, "", "/sor/" + location.hash);
+  if (q) openEditor(q);
+  else message("error", "The linked quote could not be found.");
+});

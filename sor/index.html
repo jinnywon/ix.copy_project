@@ -1,0 +1,122 @@
+<!doctype html>
+<html lang="en-AU">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>SOR · Quotes</title>
+  <link rel="icon" href="data:,">
+  <link rel="stylesheet" href="/sor/app.css">
+  <script src="/sor/common.js" defer></script>
+  <script src="/sor/kakao-draft.js" defer></script>
+  <script src="/sor/app.js" defer></script>
+</head>
+<body>
+  <header class="top">
+    <div class="wrap bar">
+      <div class="brand"><strong>SOR Quotes</strong></div>
+      <span class="local"><b></b>Local preview</span>
+    </div>
+  </header>
+  <main class="wrap">
+    <div class="scope">
+      <nav id="team-nav" aria-label="Team"></nav>
+    </div>
+    <div class="intro">
+      <div><h1>Quotes</h1>
+        <p class="sub">Track quote requests, sent dates and customer approvals.</p></div>
+      <div class="quote-actions">
+        <button class="primary" id="new" type="button"><span aria-hidden="true">＋</span> New quote</button>
+      </div>
+    </div>
+    <section class="intake" aria-label="Quote request sources">
+      <form class="source-card file-source" id="file-form">
+        <div class="source-title"><label for="quote-file">PDF or image</label></div>
+        <p id="file-help">PDF, PNG or JPEG · up to 15 MB · up to 10 PDF pages</p>
+        <input id="quote-file" type="file" accept=".pdf,.png,.jpg,.jpeg,application/pdf,image/png,image/jpeg" required aria-describedby="file-help">
+        <button id="read-file" type="submit" class="primary">Create draft from file</button>
+        <p id="file-status" role="status"></p>
+      </form>
+      <form id="chat-form" class="source-card">
+        <div class="source-title"><label for="chat-text">Paste from KakaoTalk</label><button id="chat-example" type="button" class="quiet">Use example</button></div>
+        <textarea id="chat-text" rows="3" maxlength="20000" required aria-describedby="chat-help" placeholder="Paste a quote request for one site."></textarea>
+        <div class="source-bottom"><small id="chat-help">Check the site, service and date before saving.</small><button class="primary" type="submit">Create draft</button></div>
+      </form>
+    </section>
+    <section class="panel" aria-labelledby="list-title">
+      <div class="list-head"><div><h2 id="list-title">Quotes</h2><span class="count" id="count" aria-live="polite" aria-atomic="true">0</span></div>
+        <button id="reload" class="quiet" type="button">Refresh</button></div>
+      <form id="quote-filters" role="search" aria-label="Filter quotes">
+        <label>Search quotes<input type="search" name="query" placeholder="Site, quote or request number"></label>
+        <label><span id="quote-status-label">Status</span><select name="status" aria-labelledby="quote-status-label"><option value="">All statuses</option><option>Registered</option><option>Sent</option><option>Approved</option></select></label>
+        <label>Received from<input type="date" name="from"></label>
+        <label>Received to<input type="date" name="to" aria-describedby="range-error"></label>
+        <button id="clear-filters" type="button" class="quiet">Clear filters</button>
+      </form>
+      <p id="range-error" role="alert" class="error" hidden></p>
+      <p id="error" role="alert" class="error" hidden></p>
+      <nav id="quote-pagination" class="pagination" aria-label="Quote pages" hidden>
+        <span id="page-summary" role="status"></span>
+        <button id="previous-page" type="button" class="edit">Previous</button>
+        <button id="next-page" type="button" class="edit">Next</button>
+      </nav>
+      <div id="table-area" class="table-area" hidden>
+        <table><thead><tr><th scope="col">Team</th><th scope="col">Site / quote no.</th><th scope="col">Service</th><th scope="col">Sub manager</th><th scope="col">Date received</th><th scope="col">Date sent</th><th scope="col">Date approved</th><th scope="col">Status</th><th scope="col"><span class="sr">Edit</span></th></tr></thead><tbody id="list"></tbody></table>
+      </div>
+      <div class="empty" id="empty"><span class="empty-icon" aria-hidden="true">≡</span><h3 id="empty-title">Loading records…</h3><p id="empty-text"></p></div>
+    </section>
+    <footer><span>SOR · Quote register</span><span>Saved on this computer</span></footer>
+    <div class="sr" id="notice" role="status" aria-live="polite"></div>
+  </main>
+  <dialog id="editor" aria-labelledby="edit-title">
+    <form id="form">
+      <div class="dialog-title"><div><h2 id="edit-title">New quote</h2></div><button type="button" class="close" id="close" aria-label="Close">×</button></div>
+      <div class="form-body">
+        <div class="linked-info" id="chat-review" hidden>
+          <p id="chat-result"></p>
+          <a id="source-file" target="_blank" rel="noopener" hidden></a>
+          <details><summary id="source-summary">View original message</summary><pre id="chat-original"></pre></details>
+        </div>
+        <section id="match-panel" class="match-panel" aria-labelledby="match-title" hidden>
+          <h3 id="match-title">Possible matching quotes</h3>
+          <p id="match-info" role="status"></p>
+          <button type="button" class="edit" id="match-retry" hidden>Check again</button>
+          <div id="match-list"></div>
+        </section>
+        <div class="section-name"><h3>Quote details</h3><button id="sample" type="button" class="quiet">Use example</button></div>
+        <div class="grid">
+          <label>Team <span class="required">*</span><select name="team" required><option value="">Select team</option><option>S1</option><option>S2</option><option>S3</option><option>S4</option><option>S5</option></select></label>
+          <label>Quote number<input name="number" maxlength="80" placeholder="Optional"></label>
+          <label>External request number<input name="request_number" maxlength="80"></label>
+          <label class="wide">SP number / site address <span class="required">*</span><input name="site" maxlength="300" required placeholder="SP number or site address"></label>
+          <label>Sub manager<input name="manager" maxlength="100"></label>
+          <label>Quote type<input name="kind" list="kinds" maxlength="100" placeholder="Select or enter a value"></label>
+          <label>Service<input name="service" list="services" maxlength="150" placeholder="Select or enter a value"></label>
+        </div>
+        <h3 class="section-name dates-heading">Strata contact</h3>
+        <div class="grid">
+          <label>Strata company<input name="strata_company" maxlength="250"></label>
+          <label>Strata manager<input name="strata_manager" maxlength="120"></label>
+          <label class="wide">Strata email<input name="strata_email" type="email" maxlength="254"></label>
+          <label id="original-contact" class="wide" hidden>Previous contact details<input name="contact" maxlength="250"></label>
+        </div>
+        <h3 class="section-name dates-heading">Dates and approval</h3>
+        <div class="grid">
+          <label>Date first received<input type="date" name="received_date" required><small>Use the first email receipt date for a repeated request.</small></label>
+          <label>Date sent<input type="date" name="sent_date"></label>
+          <label class="approval"><input type="checkbox" name="approved"> Customer approval</label>
+          <label>Date approved<input type="date" name="approved_date" disabled></label>
+        </div>
+        <p id="form-error" class="error" role="alert" hidden></p>
+      </div>
+      <div class="actions">
+        <button id="back-draft" type="button" class="quiet" hidden>Back to draft</button>
+        <button id="cancel" type="button" class="secondary">Cancel</button>
+        <button id="save" type="submit" class="primary">Save</button>
+        <button id="save-separate" type="button" class="primary" hidden>Save as separate quote</button>
+      </div>
+    </form>
+  </dialog>
+  <datalist id="kinds"><option value="Regular"><option value="Reg One off"><option value="Non-Reg One off"></datalist>
+  <datalist id="services"><option value="Cleaning"><option value="Gardening"><option value="Cleaning + Gardening"></datalist>
+</body>
+</html>

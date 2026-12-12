@@ -1,0 +1,126 @@
+import { readOutlookCapture } from "./outlook-capture.js";
+
+const readerURL = new URL("/sor/reader/", location.origin).href;
+const maxPages = 10;
+const maxPixels = 6_000_000;
+
+async function fileType(file) {
+  if (!file.size || file.size > 15 * 1024 * 1024) throw new Error("Choose a file between 1 byte and 15 MB.");
+  const header = new Uint8Array(await file.slice(0, 8).arrayBuffer());
+  if (String.fromCharCode(...header.slice(0, 5)) === "%PDF-") return "application/pdf";
+  if ([137, 80, 78, 71, 13, 10, 26, 10].every((byte, i) => header[i] === byte)) return "image/png";
+  if (header[0] === 255 && header[1] === 216 && header[2] === 255) return "image/jpeg";
+  throw new Error("Choose a PDF, PNG or JPEG file.");
+}
+
+function canvasFor(width, height) {
+  const canvas = document.createElement("canvas");
+  canvas.width = Math.max(1, Math.ceil(width));
+  canvas.height = Math.max(1, Math.ceil(height));
+  return canvas;
+}
+
+function pageText(items) {
+  let text = "";
+  for (const item of items) {
+    if (typeof item.str === "string") text += item.str + (item.hasEOL ? "\n" : " ");
+  }
+  return text.trim();
+}
+
+export async function readQuoteFile(file, status) {
+  const mime = await fileType(file);
+  const original = [], reliable = [], documentPages = [];
+  let worker, pdfTask, mailDraft;
+
+  async function readPixels(canvas, inspectMailbox = false) {
+    if (!worker) {
+      const { default: ocr } = await import("/sor/reader/ocr.mjs");
+      // Language-loading errors are also reported through the library's error handler.
+      worker = await new Promise((resolve, reject) => {
+        ocr.createWorker("eng+kor", ocr.OEM.LSTM_ONLY, {
+          workerPath: readerURL + "worker.min.js", corePath: readerURL, langPath: readerURL, errorHandler: reject,
+        }).then(resolve, reject);
+      });
+    }
+    const { data } = await worker.recognize(canvas, {}, { text: true, blocks: true });
+    const lines = (data.blocks ?? []).flatMap(block => block.paragraphs.flatMap(paragraph => paragraph.lines));
+    if (inspectMailbox) {
+      const mail = readOutlookCapture(lines, canvas.width, canvas.height);
+      if (mail) {
+        original.push(mail.text);
+        reliable.push(mail.parseText);
+        mailDraft = mail.draft;
+        return;
+      }
+    }
+    original.push(data.text.trim());
+    // Keep uncertain lines available for review, but don't use them to fill the form.
+    for (const line of lines) {
+      if (line.confidence >= 65 && line.words.every(word => word.confidence >= 45)) {
+        reliable.push(line.text.trim());
+      }
+    }
+  }
+
+  try {
+    if (mime === "application/pdf") {
+      const pdfjs = await import("/sor/reader/pdf.mjs");
+      pdfjs.GlobalWorkerOptions.workerSrc = readerURL + "pdf.worker.mjs";
+      pdfTask = pdfjs.getDocument({
+        data: new Uint8Array(await file.arrayBuffer()), isEvalSupported: false,
+        cMapUrl: readerURL + "cmaps/", cMapPacked: true,
+        standardFontDataUrl: readerURL + "standard_fonts/", wasmUrl: readerURL + "wasm/",
+      });
+      const pdf = await pdfTask.promise;
+      if (pdf.numPages > maxPages) throw new Error("Choose a PDF with up to 10 pages.");
+      for (let n = 1; n <= pdf.numPages; n++) {
+        status("Reading page " + n + " of " + pdf.numPages + "…");
+        const page = await pdf.getPage(n);
+        const text = pageText((await page.getTextContent()).items);
+        const firstLine = reliable.length;
+        if (text) {
+          original.push(text);
+          reliable.push(text);
+        }
+        const imageOps = [pdfjs.OPS.paintImageXObject, pdfjs.OPS.paintInlineImageXObject,
+          pdfjs.OPS.paintInlineImageXObjectGroup, pdfjs.OPS.paintImageXObjectRepeat, pdfjs.OPS.paintImageMaskXObject];
+        if (!text || (await page.getOperatorList()).fnArray.some(op => imageOps.includes(op))) {
+          const size = page.getViewport({ scale: 1 });
+          const scale = Math.min(2.5, 3600 / Math.max(size.width, size.height), Math.sqrt(maxPixels / (size.width * size.height)));
+          const viewport = page.getViewport({ scale });
+          const canvas = canvasFor(viewport.width, viewport.height);
+          await page.render({ canvas, viewport }).promise;
+          await readPixels(canvas);
+        }
+        // Prefer embedded form data to a second OCR reading of the same page.
+        const hasFormText = /Q\.?\s*R\.?\s*(?:No\.?|Issue Date)|Client Address and Contact Details/i.test(text);
+        documentPages.push(hasFormText ? text : reliable.slice(firstLine).join("\n"));
+        page.cleanup();
+      }
+    } else {
+      status("Reading image text…");
+      const bitmap = await createImageBitmap(file);
+      try {
+        const scale = Math.min(2, 3600 / Math.max(bitmap.width, bitmap.height), Math.sqrt(maxPixels / (bitmap.width * bitmap.height)));
+        const canvas = canvasFor(bitmap.width * scale, bitmap.height * scale);
+        const context = canvas.getContext("2d");
+        context.fillStyle = "#fff";
+        context.fillRect(0, 0, canvas.width, canvas.height);
+        context.drawImage(bitmap, 0, 0, canvas.width, canvas.height);
+        await readPixels(canvas, true);
+      } finally {
+        bitmap.close();
+      }
+    }
+    return { file, mime, text: original.filter(Boolean).join("\n"), parseText: reliable.join("\n"),
+      documentText: documentPages.join("\n"), mailDraft };
+  } catch (err) {
+    if (err.name === "PasswordException") throw new Error("Choose an unlocked copy of this PDF.");
+    if (err.message === "Choose a PDF with up to 10 pages.") throw err;
+    throw new Error("This file could not be read. Try a clearer image or another copy of the PDF.");
+  } finally {
+    if (worker) await worker.terminate();
+    if (pdfTask) await pdfTask.destroy();
+  }
+}

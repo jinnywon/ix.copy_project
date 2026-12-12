@@ -1,0 +1,16 @@
+{
+  "name": "ix-sor-quotes",
+  "version": "1.0.0",
+  "private": true,
+  "scripts": {
+    "start": "python3 app.py",
+    "test": "node --test quote-draft.test.cjs"
+  },
+  "dependencies": {
+    "@tesseract.js-data/eng": "1.0.0",
+    "@tesseract.js-data/kor": "1.0.0",
+    "pdfjs-dist": "5.4.449",
+    "tesseract.js": "6.0.1"
+  },
+  "type": "module"
+}
