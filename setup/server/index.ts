@@ -1,5 +1,5 @@
 import express, { type Request, Response, NextFunction } from "express";
-import { createProxyMiddleware } from "http-proxy-middleware";
+import { createProxyMiddleware, fixRequestBody } from "http-proxy-middleware";
 import { registerRoutes } from "./routes";
 import { keepTokensAlive } from "./xero-client";
 import { registerFlaggedSummary } from "./flagged-summary";
@@ -10,6 +10,7 @@ import { createServer } from "http";
 
 const app = express();
 const httpServer = createServer(app);
+const sorPreview = process.env.IX_SOR_PREVIEW === "1";
 
 declare module "http" {
   interface IncomingMessage {
@@ -173,7 +174,7 @@ app.use((req, res, next) => {
     // Old Xero callbacks (`/?code=…`) still go to the Compare app; everyone else lands on Outstanding payments
     // (owner, 2 Oct 2026).
     if (qs && COMPARE_UPSTREAM) return res.redirect(302, "/compare/" + qs);
-    res.redirect(302, "/accounts/outstanding");
+    res.redirect(302, sorPreview ? "/compare/" : "/accounts/outstanding");
   });
 
   // /api/* — 준비 전에는 503 (조용히 성공한 척하지 않는다)
@@ -190,7 +191,7 @@ app.use((req, res, next) => {
   await new Promise<void>((resolve) => {
     httpServer.listen(
       // reusePort 는 Windows 에서 지원되지 않는다 (로컬 개발용). Azure(Linux)에서는 그대로 사용.
-      { port, host: "0.0.0.0", reusePort: process.platform !== "win32" },
+      { port, host: sorPreview ? "127.0.0.1" : "0.0.0.0", reusePort: process.platform !== "win32" },
       () => {
         log(`serving on port ${port} (initializing…)`);
         resolve();
@@ -200,6 +201,14 @@ app.use((req, res, next) => {
 
   // ── STEP 2: 초기화 (auth → routes → static) ─────────────────────────────
   await setupAuth(app);
+  if (sorPreview) {
+    app.get(/^\/sor$/, (req, res) => res.redirect(308, req.originalUrl.replace("/sor", "/sor/")));
+    app.use(createProxyMiddleware({
+      target: `http://127.0.0.1:${process.env.SOR_LOCAL_PORT || "8766"}`,
+      pathFilter: path => path.startsWith("/sor/"),
+      on: { proxyReq: fixRequestBody },
+    }));
+  }
   await registerRoutes(httpServer, app);
 
   // Xero connection keep-alive (60-day refresh token): 5 minutes after start, then every 6 hours (refreshes once a day).

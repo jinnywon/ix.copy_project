@@ -66,7 +66,7 @@ async function resolveMail(item, action) {
   } catch (err) { message("error",err.message); }
 }
 
-async function loadMail() {
+async function loadMail(refreshQuotes = true) {
   const request = ++lastMailRequest;
   try {
     const data = await api("/api/mail");
@@ -76,12 +76,17 @@ async function loadMail() {
     byId("mail-status").textContent = data.status;
     if (selectedMail && !pendingMail.some(item=>item.id===selectedMail.id)) clearMailSelection();
     renderMail();
-    await refresh();
-  } catch (err) { byId("mail-status").textContent = "메일 목록을 불러오지 못했습니다. "+err.message; }
+    if (!refreshQuotes) render();
+  } catch (err) {
+    if (request !== lastMailRequest) return;
+    byId("mail-status").textContent = "메일 목록을 불러오지 못했습니다. "+err.message;
+  }
+  if (refreshQuotes) await refresh();
 }
 
 window.addEventListener("hashchange",()=>{clearMailSelection();renderMail();});
-byId("reload").addEventListener("click",loadMail);
+byId("reload").addEventListener("click",()=>loadMail());
 byId("editor").addEventListener("close",clearMailSelection);
-loadMail();
+// app.js already loads the quotes and opens any linked termination's quote.
+loadMail(false);
 setInterval(loadMail,30000);

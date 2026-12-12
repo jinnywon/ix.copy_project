@@ -1,3 +1,5 @@
+import { streetAddress, subjectSite } from "./capture-site.js";
+
 const mailPrefix = /^(?:fw|fwd|re):$/i;
 const headerLabel = /^(?:from|sent|to|subject):$/i;
 const centreY = word => (word.bbox.y0 + word.bbox.y1) / 2;
@@ -52,10 +54,12 @@ function messageRows(words) {
 
 function parseMailDetails(lines, rows) {
   const plans = new Set(), addresses = new Set(), services = new Set();
+  const titleSite = subjectSite(lines);
   const subjectReferences = new Set();
+  const trustedLines = new Set(lines);
   let strataPlan = false;
-  for (const line of lines) {
-    if (/^(?:kind regards|best regards|regards|cheers|warm regards|thanks and regards|--|ABN\s*[:#]?\s*\d)\b/i.test(line)) break;
+  let lastPlanField = -Infinity;
+  for (const [i, line] of lines.entries()) {
     const subject = /^(?:fw:|fwd:|re:|subject:)/i.test(line);
     const plan = line.match(/\bstrata plan (?:no\.?|number)\s*:\s*(\d+)\b/i);
     if (plan) {
@@ -64,21 +68,30 @@ function parseMailDetails(lines, rows) {
     }
     const planNumber = line.match(/^plan number\s*:\s*(\d+)\b/i);
     if (planNumber) plans.add(planNumber[1]);
+    if (/^(?:strata plan|p[li]an number|job address)\b/i.test(line)) lastPlanField = i;
+    if (/^(?:thanks|thank you|invoice|billing|supplier|postal address)\b/i.test(line)) lastPlanField = -Infinity;
+    // From, Sent and To can separate a subject's SP number from its first address line.
+    if (lastPlanField === i - 1 && /^(?:from|sent|to|cc):/i.test(line)) lastPlanField = i;
     if (subject) {
       const reference = line.match(/\bquote request for (\d+)\b/i);
       if (reference) subjectReferences.add(reference[1]);
       for (const match of line.matchAll(/\bSP\s*[#-]?\s*(\d+)\b/gi)) {
         plans.add(match[1]);
         strataPlan = true;
+        lastPlanField = i;
       }
       const property = line.match(/\bnew quotation request\s*\|\s*(\d+)\s+(\d[\w/-]*\s+[^|]+?)\s*\|/i);
       if (property) {
         plans.add(property[1]);
-        addresses.add(property[2].trim());
+        const address = streetAddress(property[2]);
+        if (address) addresses.add(address);
       }
     }
     const address = line.match(/^Address\s*:\s*(\d[\w/-]*\s+.+)$/i);
-    if (address) addresses.add(address[1].trim());
+    if (address && i - lastPlanField <= 2) {
+      const street = streetAddress(address[1]);
+      if (street) addresses.add(street);
+    }
     // Use a service in a request title, never a signature or another message.
     if ((subject || /^Title\s*:/i.test(line)) && !/\b(?:not|no|except|excluding|cancelled|or)\b/i.test(line)) {
       if (/\bcleaning\b/i.test(line)) services.add("Cleaning");
@@ -87,16 +100,25 @@ function parseMailDetails(lines, rows) {
   }
   // At small sizes OCR may confuse "l" and "I" in the table label. Only use
   // that row if its legible number is repeated in a trusted message subject.
-  for (const row of rows) {
+  for (const [i, row] of rows.entries()) {
     const text = row.map(word => word.text).join(" ");
     const field = text.match(/^p[li]an\s+number\s*:\s*(\d+)$/i);
     if (field && subjectReferences.has(field[1]) &&
-        row.some(word => word.text === field[1] && word.confidence >= 80)) plans.add(field[1]);
+        row.some(word => word.text === field[1] && word.confidence >= 80)) {
+      plans.add(field[1]);
+      const next = (rows[i + 1] ?? []).map(word => word.text).join(" ");
+      const adjacent = next.match(/^Address\s*:\s*(\d[\w/-]*\s+.+)$/i);
+      if (adjacent && trustedLines.has(next) && streetAddress(adjacent[1])) {
+        addresses.add(streetAddress(adjacent[1]));
+      }
+    }
   }
-  if (plans.size > 1 || addresses.size > 1) return { ambiguousSite: true };
+  if (plans.size > 1 || addresses.size > 1 || titleSite.ambiguousSite) return { ambiguousSite: true };
   const [plan] = plans, [address] = addresses;
   const site = plan ? (strataPlan ? "SP " : "Plan ") + plan + (address ? " (" + address + ")" : "") : address || "";
-  return { site: site.length <= 300 ? site : "", service: services.size === 1 ? [...services][0] : "" };
+  // A pipe-delimited subject can contain the complete site for that plan.
+  return { site: address ? (site.length <= 300 ? site : "") : titleSite.site || site,
+    service: services.size === 1 ? [...services][0] : "" };
 }
 
 export function readOutlookCapture(lines, width, height) {
@@ -105,7 +127,10 @@ export function readOutlookCapture(lines, width, height) {
   if (pane.needsCrop) return { text: "", parseText: "", draft: { needsMailCrop: true } };
   const rows = messageRows(pane.words);
   const rowText = row => row.map(word => word.text).join(" ");
-  const reliable = rows.filter(row => row.every(w => w.confidence >= 45) &&
+  const signature = rows.findIndex(row =>
+    /^(?:(?:kind regards|best regards|regards|cheers|warm regards|thanks and regards)\b|--|ABN\s*[:#]?\s*\d)/i.test(rowText(row)));
+  const body = signature === -1 ? rows : rows.slice(0, signature);
+  const reliable = body.filter(row => row.every(w => w.confidence >= 45) &&
     row.reduce((sum, w) => sum + w.confidence, 0) >= 65 * row.length).map(rowText);
-  return { text: rows.map(rowText).join("\n"), parseText: reliable.join("\n"), draft: parseMailDetails(reliable, rows) };
+  return { text: rows.map(rowText).join("\n"), parseText: reliable.join("\n"), draft: parseMailDetails(reliable, body) };
 }

@@ -1,0 +1,61 @@
+<!doctype html>
+<html lang="en-AU">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>SOR · Refunds</title>
+  <link rel="icon" href="data:,">
+  <link rel="stylesheet" href="/sor/app.css">
+  <script src="/sor/common.js" defer></script>
+  <script src="/sor/refunds.js" defer></script>
+</head>
+<body>
+  <header class="top">
+    <div class="wrap bar">
+      <div class="brand"><strong>SOR Quote/Termi</strong></div>
+      <span class="local"><b></b>Local preview</span>
+    </div>
+  </header>
+  <main class="wrap">
+    <div class="scope">
+      <nav class="departments" aria-label="Department"><strong aria-current="true">SOR</strong><button type="button" disabled>TCCS</button><button type="button" disabled>TPM</button><button type="button" disabled>TF</button><small>Other departments coming soon</small></nav>
+      <nav id="team-nav" aria-label="Team"></nav>
+    </div>
+    <nav class="sections" aria-label="Registers"><a href="/sor/">Quotes</a><a href="/sor/terminations">Terminations</a><a href="/sor/refunds" aria-current="page">Refunds</a></nav>
+    <div class="intro">
+      <div><h1>Refunds</h1>
+        <p class="sub">Record refund amounts and processing dates for each site.</p></div>
+      <button class="primary" id="new" type="button"><span aria-hidden="true">＋</span> New refund</button>
+    </div>
+    <section class="panel" aria-labelledby="list-title">
+      <div class="list-head"><div><h2 id="list-title">Refunds</h2><span class="count" id="count">0</span></div>
+        <button id="reload" class="quiet" type="button">Refresh</button></div>
+      <p id="error" role="alert" class="error" hidden></p>
+      <div id="table-area" class="table-area" hidden>
+        <table><thead><tr><th scope="col">Team</th><th scope="col">Site</th><th scope="col">Date processed</th><th scope="col">Refund amount (AUD)</th><th scope="col"><span class="sr">Edit</span></th></tr></thead><tbody id="list"></tbody></table>
+      </div>
+      <div class="empty" id="empty"><span class="empty-icon" aria-hidden="true">≡</span><h3 id="empty-title">Loading records…</h3><p>Choose New refund to enter the site and amount.</p></div>
+    </section>
+    <footer><span>SOR · Refund register</span><span>Saved on this computer</span></footer>
+    <div class="sr" id="notice" role="status"></div>
+  </main>
+  <dialog id="editor" aria-labelledby="edit-title">
+    <form id="form">
+      <div class="dialog-title"><div><h2 id="edit-title">New refund</h2></div><button type="button" class="close" id="close" aria-label="Close">×</button></div>
+      <div class="form-body">
+        <div class="section-name"><h3>Refund details</h3><button type="button" class="quiet" id="sample">Use example</button></div>
+        <div class="grid">
+          <label>Team <span class="required">*</span><select name="team" required><option value="">Select team</option><option>S1</option><option>S2</option><option>S3</option><option>S4</option><option>S5</option></select></label>
+          <label class="wide">SP number / site address <span class="required">*</span><input name="site" maxlength="300" required placeholder="SP number or site address"></label>
+          <label>Date processed<input type="date" name="refund_date"></label>
+          <label>Refund amount (AUD)<input name="amount" inputmode="decimal" placeholder="e.g. 120.50" aria-describedby="amount-help"></label>
+          <p id="amount-help" class="wide">Use up to two decimal places. Leave the amount blank if it is unknown.</p>
+          <label class="wide">Refund reason / notes<textarea name="note" maxlength="2000" rows="3" placeholder="Optional"></textarea></label>
+        </div>
+        <p id="form-error" class="error" role="alert" hidden></p>
+      </div>
+      <div class="actions"><button id="cancel" type="button" class="secondary">Cancel</button><button id="save" type="submit" class="primary">Save</button></div>
+    </form>
+  </dialog>
+</body>
+</html>

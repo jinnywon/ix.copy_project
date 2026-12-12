@@ -1,0 +1,155 @@
+"use strict";
+
+const form = byId("form");
+const dialog = byId("editor");
+const field = (name) => form.elements.namedItem(name);
+const fields = ["team", "site", "service", "requested_date", "ended_date", "note"];
+let records = [];
+let loaded = false;
+let generation = 0;
+let draft = null;
+let saving = false;
+
+function render() {
+  markTeam();
+  const team = teamView();
+  const visible = records.filter(r => team === "ALL" || r.team === team);
+  byId("list-title").textContent = (team === "ALL" ? "All" : team) + " terminations";
+  byId("count").textContent = String(visible.length);
+  const fragment = document.createDocumentFragment();
+  for (const r of visible) {
+    const row = element("tr");
+    row.dataset.terminationId = r.id;
+    const site = element("td", r.site, "site");
+    if (r.quote_id) {
+      const link = element("a", "View linked quote", "source-link");
+      link.href = "/sor/?record=" + encodeURIComponent(r.quote_id) + "#" + r.team;
+      const detail = element("small");
+      detail.append(link);
+      site.append(detail);
+    }
+    const badge = element("td");
+    const status = r.ended_date ? "End date recorded" : r.requested_date ? "Awaiting end date" : "Dates pending";
+    badge.append(element("span", status, "pill " + (r.ended_date ? "approved" : "registered")));
+    const actions = element("td");
+    const edit = element("button", "Edit", "edit");
+    edit.type = "button";
+    edit.setAttribute("aria-label", "Edit termination for " + r.site);
+    edit.addEventListener("click", () => openEditor(r));
+    actions.append(edit);
+    row.append(element("td", r.team), site, element("td", r.service),
+      element("td", r.requested_date || "—"), element("td", r.ended_date || "—"), badge, actions);
+    fragment.append(row);
+  }
+  byId("list").replaceChildren(fragment);
+  byId("table-area").hidden = visible.length === 0;
+  byId("empty").hidden = visible.length > 0;
+  if (loaded) {
+    byId("empty-title").textContent = "No terminations yet";
+    byId("empty-text").textContent = "Choose New termination to enter the site and service.";
+  }
+}
+
+async function refresh() {
+  const read = ++generation;
+  try {
+    const data = await api("/api/terminations");
+    if (read !== generation) return;
+    records = data;
+    loaded = true;
+    message("error", "");
+    render();
+  } catch (err) {
+    if (read !== generation) return;
+    message("error", err.message);
+    if (!loaded) byId("empty-title").textContent = "The records could not be loaded.";
+  }
+}
+
+function openEditor(record = null, quote = null) {
+  form.reset();
+  message("form-error", "");
+  draft = {
+    id: record ? record.id : crypto.randomUUID(),
+    version: record ? record.version : null,
+    quote_id: record ? record.quote_id : (quote ? quote.id : null)
+  };
+  if (record) {
+    for (const name of fields) field(name).value = record[name];
+  } else {
+    field("team").value = quote ? quote.team : teamView() === "ALL" ? "" : teamView();
+    field("site").value = quote ? quote.site : "";
+  }
+  field("team").disabled = Boolean(draft.quote_id);
+  field("site").readOnly = Boolean(draft.quote_id);
+  byId("linked-info").hidden = !draft.quote_id;
+  byId("sample").hidden = Boolean(record);
+  byId("edit-title").textContent = record ? "Edit termination" : "New termination";
+  byId("save").textContent = record ? "Save changes" : "Save";
+  dialog.showModal();
+  field(record ? "ended_date" : "service").focus();
+}
+
+function closeEditor() {
+  if (!saving) dialog.close();
+}
+
+form.addEventListener("submit", async (event) => {
+  event.preventDefault();
+  if (saving) return;
+  const payload = { id: draft.id, quote_id: draft.quote_id };
+  for (const name of fields) payload[name] = field(name).value.trim();
+  if (!payload.site || !payload.service) {
+    message("form-error", "Enter the site and the service that is ending.");
+    return;
+  }
+  const isNew = draft.version === null;
+  if (!isNew) payload.version = draft.version;
+  message("form-error", "");
+  saving = true;
+  byId("save").disabled = true;
+  try {
+    await api(isNew ? "/api/terminations" : "/api/terminations/" + draft.id, {
+      method: isNew ? "POST" : "PUT",
+      headers: { "Content-Type": "application/json" }, body: JSON.stringify(payload)
+    });
+    dialog.close();
+    byId("notice").textContent = "Termination saved.";
+  } catch (err) {
+    message("form-error", err.message);
+  } finally {
+    saving = false;
+    byId("save").disabled = false;
+  }
+});
+
+byId("new").addEventListener("click", () => openEditor());
+byId("sample").addEventListener("click", () => {
+  if (!draft.quote_id) field("site").value = "SP DEMO-0501 (15 Example St, Demo Town)";
+  field("service").value = "Gardening";
+  field("requested_date").value = "2026-11-04";
+});
+byId("reload").addEventListener("click", refresh);
+byId("close").addEventListener("click", closeEditor);
+byId("cancel").addEventListener("click", closeEditor);
+dialog.addEventListener("cancel", e => { if (saving) e.preventDefault(); });
+dialog.addEventListener("close", refresh);
+window.addEventListener("hashchange", render);
+
+async function start() {
+  render();
+  await refresh();
+  const quoteId = new URLSearchParams(location.search).get("quote");
+  if (!quoteId || !loaded || dialog.open) return;
+  try {
+    const quotes = await api("/api/quotes");
+    const quote = quotes.find(q => q.id === quoteId);
+    if (!quote) throw new Error("The linked quote could not be found.");
+    history.replaceState(null, "", "/sor/terminations#" + quote.team);
+    render();
+    if (!dialog.open) openEditor(null, quote);
+  } catch (err) {
+    message("error", err.message);
+  }
+}
+start();

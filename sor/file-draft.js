@@ -1,4 +1,5 @@
 import { readOutlookCapture } from "./outlook-capture.js";
+import { readCaptureSite } from "./capture-site.js";
 
 const readerURL = new URL("/sor/reader/", location.origin).href;
 const maxPages = 10;
@@ -31,7 +32,20 @@ function pageText(items) {
 export async function readQuoteFile(file, status) {
   const mime = await fileType(file);
   const original = [], reliable = [], documentPages = [];
-  let worker, pdfTask, mailDraft;
+  let worker, pdfTask, mailDraft, imageSite;
+
+  async function rereadAddress(canvas, words) {
+    const left = Math.max(0, Math.min(...words.map(w => w.bbox.x0)) - 4);
+    const top = Math.max(0, Math.min(...words.map(w => w.bbox.y0)) - 4);
+    const right = Math.min(canvas.width, Math.max(...words.map(w => w.bbox.x1)) + 4);
+    const bottom = Math.min(canvas.height, Math.max(...words.map(w => w.bbox.y1)) + 4);
+    const { data } = await worker.recognize(canvas, {
+      rectangle: { left, top, width: right - left, height: bottom - top }
+    }, { text: true, blocks: true });
+    const lines = (data.blocks ?? []).flatMap(b => b.paragraphs.flatMap(p => p.lines));
+    return lines.length && lines.every(l => l.confidence >= 65 && l.words.every(w => w.confidence >= 45))
+      ? lines.map(l => l.text.trim()).join(" ") : "";
+  }
 
   async function readPixels(canvas, inspectMailbox = false) {
     if (!worker) {
@@ -53,6 +67,7 @@ export async function readQuoteFile(file, status) {
         mailDraft = mail.draft;
         return;
       }
+      imageSite = await readCaptureSite(lines, words => rereadAddress(canvas, words));
     }
     original.push(data.text.trim());
     // Keep uncertain lines available for review, but don't use them to fill the form.
@@ -114,7 +129,7 @@ export async function readQuoteFile(file, status) {
       }
     }
     return { file, mime, text: original.filter(Boolean).join("\n"), parseText: reliable.join("\n"),
-      documentText: documentPages.join("\n"), mailDraft };
+      documentText: documentPages.join("\n"), mailDraft, imageSite };
   } catch (err) {
     if (err.name === "PasswordException") throw new Error("Choose an unlocked copy of this PDF.");
     if (err.message === "Choose a PDF with up to 10 pages.") throw err;

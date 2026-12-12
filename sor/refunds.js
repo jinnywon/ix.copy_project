@@ -1,0 +1,127 @@
+"use strict";
+
+const editor = byId("editor");
+const form = byId("form");
+const field = name => form.elements.namedItem(name);
+const dollars = new Intl.NumberFormat("en-AU", { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+let refunds = [];
+let editing;
+let saving = false;
+let readVersion = 0;
+
+function readCents(text) {
+  const trimmed = text.trim();
+  if (!trimmed) return null;
+  if (!/^(?:\d{1,10}(?:\.\d{0,2})?|\.\d{1,2})$/.test(trimmed)) {
+    throw new Error("Enter an amount from 0 to 9999999999.99 with up to two decimal places and no commas.");
+  }
+  const [whole, fraction = ""] = trimmed.split(".");
+  return Number(whole) * 100 + Number(fraction.padEnd(2, "0"));
+}
+
+function render() {
+  markTeam();
+  const team = teamView();
+  const visible = refunds.filter(row => team === "ALL" || row.team === team);
+  byId("list-title").textContent = (team === "ALL" ? "All" : team) + " refunds";
+  byId("count").textContent = String(visible.length);
+  const fragment = document.createDocumentFragment();
+  for (const refund of visible) {
+    const row = element("tr");
+    row.dataset.refundId = refund.id;
+    const amount = refund.amount_cents === null ? "Not entered" : dollars.format(refund.amount_cents / 100);
+    const edit = element("button", "Edit", "edit");
+    edit.type = "button";
+    edit.setAttribute("aria-label", "Edit refund for " + refund.site);
+    edit.addEventListener("click", () => openEditor(refund));
+    const actions = element("td");
+    actions.append(edit);
+    row.append(element("td", refund.team), element("td", refund.site, "site"),
+      element("td", refund.refund_date || "—"), element("td", amount), actions);
+    fragment.append(row);
+  }
+  byId("list").replaceChildren(fragment);
+  byId("table-area").hidden = !visible.length;
+  byId("empty").hidden = Boolean(visible.length);
+}
+
+async function refresh() {
+  const version = ++readVersion;
+  try {
+    const data = await api("/api/refunds");
+    if (version !== readVersion) return;
+    refunds = data;
+    byId("empty-title").textContent = "No refunds yet";
+    message("error", "");
+    render();
+  } catch (err) {
+    if (version !== readVersion) return;
+    message("error", err.message);
+    if (!refunds.length) byId("empty-title").textContent = "The records could not be loaded.";
+  }
+}
+
+function openEditor(record = null) {
+  form.reset();
+  message("form-error", "");
+  if (record) {
+    for (const name of ["team", "site", "refund_date", "note"]) field(name).value = record[name];
+    field("amount").value = record.amount_cents === null ? "" : (record.amount_cents / 100).toFixed(2);
+  } else {
+    field("team").value = teamView() === "ALL" ? "" : teamView();
+  }
+  editing = record || { id: crypto.randomUUID() };
+  byId("sample").hidden = Boolean(record);
+  byId("edit-title").textContent = record ? "Edit refund" : "New refund";
+  byId("save").textContent = record ? "Save changes" : "Save";
+  editor.showModal();
+  field(record ? "amount" : "site").focus();
+}
+
+form.addEventListener("submit", async event => {
+  event.preventDefault();
+  if (saving) return;
+  saving = true;
+  byId("save").disabled = true;
+  message("form-error", "");
+  try {
+    const payload = { id: editing.id, currency: "AUD", amount_cents: readCents(field("amount").value) };
+    for (const name of ["team", "site", "refund_date", "note"]) payload[name] = field(name).value.trim();
+    const isNew = editing.version === undefined;
+    if (!isNew) payload.version = editing.version;
+    const saved = await api(isNew ? "/api/refunds" : "/api/refunds/" + editing.id, {
+      method: isNew ? "POST" : "PUT",
+      headers: { "Content-Type": "application/json" }, body: JSON.stringify(payload)
+    });
+    ++readVersion;
+    const index = refunds.findIndex(r => r.id === saved.id);
+    if (index === -1) refunds.unshift(saved);
+    else refunds[index] = saved;
+    render();
+    editor.close();
+    byId("notice").textContent = "Refund saved.";
+  } catch (err) {
+    message("form-error", err.message);
+  } finally {
+    saving = false;
+    byId("save").disabled = false;
+  }
+});
+
+function closeEditor() {
+  if (!saving) editor.close();
+}
+byId("new").addEventListener("click", () => openEditor());
+byId("reload").addEventListener("click", refresh);
+byId("cancel").addEventListener("click", closeEditor);
+byId("close").addEventListener("click", closeEditor);
+byId("sample").addEventListener("click", () => {
+  field("site").value = "SP DEMO-0501 (15 Example St, Demo Town)";
+  field("refund_date").value = "2026-11-04";
+  field("amount").value = "120.00";
+});
+editor.addEventListener("cancel", event => { if (saving) event.preventDefault(); });
+editor.addEventListener("close", refresh);
+window.addEventListener("hashchange", render);
+render();
+refresh();

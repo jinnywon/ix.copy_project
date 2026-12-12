@@ -3,7 +3,7 @@
 let selectedMail = null;
 let mailSources = [];
 const fields = ["description","team", "number", "request_number", "site", "contact", "manager", "kind", "service",
-  "strata_company", "strata_manager", "strata_email", "received_date", "sent_date", "approved_date"];
+  "strata_company", "strata_manager", "strata_email", "received_date", "due_date", "sent_date", "approved_date"];
 const form = byId("form");
 const filters = byId("quote-filters");
 const editor = byId("editor");
@@ -80,7 +80,10 @@ function render() {
     edit.type = "button";
     edit.setAttribute("aria-label", "Edit quote for " + q.site);
     edit.addEventListener("click", () => openEditor(q));
-    actions.append(edit);
+    const terminate = element("a", "New termination", "edit record-link");
+    terminate.href = "/sor/terminations?quote=" + encodeURIComponent(q.id) + "#" + q.team;
+    terminate.setAttribute("aria-label", "New termination for " + q.site);
+    actions.append(edit, terminate);
     row.append(element("td", q.team), site, element("td", q.service || "—"),
       element("td", q.manager || "Unassigned"), element("td", q.received_date || "—"), element("td", q.sent_date || "—"),
       element("td", q.approved_date || "—"), badge, actions);
@@ -232,15 +235,20 @@ function openEditor(q = null, source = null) {
   fileLink.hidden = !source?.file;
   if (source) {
     const draft = source.mailDraft ?? parseClientQuotationRequest(source.documentText) ?? parseChatQuote(source.parseText ?? source.text);
+    if (source.imageSite && !draft.ambiguousRequest) {
+      draft.site = source.imageSite.site;
+      draft.ambiguousSite = Boolean(source.imageSite.ambiguousSite);
+    }
     input("number").value = draft.number || "";
     input("request_number").value = draft.request_number || "";
     const labels = { site: "site", service: "service", received_date: "date received",
       strata_company: "strata company", strata_manager: "strata manager", strata_email: "strata email" };
-    const missing = [];
-    for (const [name, label] of Object.entries(labels)) {
+    for (const name of Object.keys(labels)) {
       input(name).value = draft[name] || "";
-      if (!input(name).value) missing.push(label);
     }
+    const missing = Object.entries(labels)
+      .filter(([name]) => !input(name).value && !selectedMail?.draft[name])
+      .map(([, label]) => label);
     let result = "Check the details before saving the quote.";
     if (draft.needsMailCrop) result = "The open message could not be separated from the inbox. Upload a crop of the message or enter the details manually.";
     else if (draft.ambiguousRequest) result = "Multiple requests found. Choose a file for one request or enter it manually.";
@@ -347,7 +355,6 @@ byId("file-form").addEventListener("submit", async event => {
     byId("read-file").disabled = false;
   }
 });
-byId("reload").addEventListener("click", refresh);
 byId("close").addEventListener("click", closeEditor);
 byId("cancel").addEventListener("click", closeEditor);
 for (const name of ["number", "request_number", "site"]) input(name).addEventListener("input", () => scheduleMatchCheck(150));

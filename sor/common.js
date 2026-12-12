@@ -1,5 +1,7 @@
 "use strict";
 
+if (window.self !== window.top) document.documentElement.classList.add("in-ix-tab");
+
 const byId = id => document.getElementById(id);
 const teams = ["ALL", "S1", "S2", "S3", "S4", "S5"];
 
@@ -28,6 +30,7 @@ for (const team of teams) {
 }
 
 function markTeam() {
+  for (const link of document.querySelectorAll(".sections a")) link.hash = teamView();
   for (const link of byId("team-nav").children) {
     if (link.textContent === teamView()) link.setAttribute("aria-current", "page");
     else link.removeAttribute("aria-current");

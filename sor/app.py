@@ -18,11 +18,11 @@ from uuid import UUID
 
 ROOT = Path(__file__).resolve().parent
 APP_ID = "ix-sor-local"
-REVISION = 5
+REVISION = 6
 TEAMS = ("S1", "S2", "S3", "S4", "S5")
 OPTIONAL_QUOTE_FIELDS = {
     "strata_company": 250, "strata_manager": 120, "strata_email": 254,
-    "request_number": 80, "description": 4000,
+    "request_number": 80, "description": 4000, "due_date": 10,
 }
 SP_NUMBER = re.compile(r"(?<![a-z0-9])sp[\s#-]*(demo[\s-]*)?([0-9]+)\b(?!-\d)", re.IGNORECASE)
 DASHES = str.maketrans(dict.fromkeys("‐‑‒–—−", "-"))
@@ -32,14 +32,25 @@ TEXT_FIELDS = {
     "received_date": 10, "sent_date": 10, "approved_date": 10,
     **OPTIONAL_QUOTE_FIELDS,
 }
-COLLECTIONS = {"/api/quotes": "quotes"}
+TERMINATION_FIELDS = {
+    "team": 2, "site": 300, "service": 150, "requested_date": 10,
+    "ended_date": 10, "note": 2000,
+}
+REFUND_FIELDS = {"team": 2, "site": 300, "refund_date": 10, "note": 2000}
+FIELDS_BY_TABLE = {"quotes": TEXT_FIELDS, "terminations": TERMINATION_FIELDS, "refunds": REFUND_FIELDS}
+COLLECTIONS = {"/api/" + table: table for table in FIELDS_BY_TABLE}
 ASSETS = {
     "/": ("index.html", "text/html"),
     "/mail-review.js": ("mail-review.js", "text/javascript"),
+    "/terminations": ("terminations.html", "text/html"),
+    "/refunds": ("refunds.html", "text/html"),
+    "/refunds.js": ("refunds.js", "text/javascript"),
     "/common.js": ("common.js", "text/javascript"),
     "/kakao-draft.js": ("kakao-draft.js", "text/javascript"),
     "/file-draft.js": ("file-draft.js", "text/javascript"),
     "/outlook-capture.js": ("outlook-capture.js", "text/javascript"),
+    "/capture-site.js": ("capture-site.js", "text/javascript"),
+    "/terminations.js": ("terminations.js", "text/javascript"),
     "/app.js": ("app.js", "text/javascript"),
     "/app.css": ("app.css", "text/css"),
 }
@@ -55,7 +66,7 @@ for language in ("eng", "kor"):
     filename = f"{language}.traineddata.gz"
     ASSETS["/reader/" + filename] = (
         f"node_modules/@tesseract.js-data/{language}/4.0.0_best_int/{filename}", "application/octet-stream")
-for variant in ("", "-simd"):
+for variant in ("", "-simd", "-relaxedsimd"):
     filename = f"tesseract-core{variant}-lstm.wasm.js"
     ASSETS["/reader/" + filename] = ("node_modules/tesseract.js-core/" + filename, "text/javascript")
 for folder, suffixes in (("cmaps", {".bcmap"}), ("standard_fonts", {".pfb", ".ttf"}),
@@ -90,6 +101,20 @@ def initialize(path):
         for field in OPTIONAL_QUOTE_FIELDS:
             if field not in columns:
                 db.execute(f"ALTER TABLE quotes ADD COLUMN {field} TEXT NOT NULL DEFAULT ''")
+        db.execute("""CREATE TABLE IF NOT EXISTS terminations (
+            id TEXT PRIMARY KEY, version INTEGER NOT NULL DEFAULT 1,
+            quote_id TEXT REFERENCES quotes(id),
+            team TEXT NOT NULL, site TEXT NOT NULL, service TEXT NOT NULL,
+            requested_date TEXT NOT NULL, ended_date TEXT NOT NULL, note TEXT NOT NULL
+        )""")
+        db.execute("""CREATE TABLE IF NOT EXISTS refunds (
+            id TEXT PRIMARY KEY, version INTEGER NOT NULL DEFAULT 1,
+            team TEXT NOT NULL, site TEXT NOT NULL, refund_date TEXT NOT NULL,
+            currency TEXT NOT NULL CHECK (currency = 'AUD'),
+            amount_cents INTEGER CHECK (amount_cents IS NULL OR
+                (typeof(amount_cents) = 'integer' AND amount_cents BETWEEN 0 AND 999999999999)),
+            note TEXT NOT NULL
+        )""")
 
 
 class RequestError(Exception):
@@ -98,11 +123,11 @@ class RequestError(Exception):
         self.status = status
 
 
-def validate(body):
+def validate(body, table):
     values = {}
-    for key, limit in TEXT_FIELDS.items():
+    for key, limit in FIELDS_BY_TABLE[table].items():
         # Preserve newer columns when an older client edits a quote.
-        if key in OPTIONAL_QUOTE_FIELDS and key not in body:
+        if table == "quotes" and key in OPTIONAL_QUOTE_FIELDS and key not in body:
             continue
         value = body.get(key)
         if not isinstance(value, str) or len(value) > limit:
@@ -119,6 +144,23 @@ def validate(body):
                     raise ValueError
             except ValueError:
                 raise RequestError(400, "Enter a valid date in YYYY-MM-DD format.")
+    if table == "refunds":
+        amount = body.get("amount_cents")
+        if body.get("currency") != "AUD":
+            raise RequestError(400, "Use AUD for the refund currency.")
+        if "amount_cents" not in body or (amount is not None and
+                (type(amount) is not int or not 0 <= amount <= 999999999999)):
+            raise RequestError(400, "Check the refund amount in cents.")
+        values.update(amount_cents=amount, currency="AUD")
+        return values
+    if table == "terminations":
+        if not values["service"]:
+            raise RequestError(400, "Enter the service that is ending.")
+        quote_id = body.get("quote_id")
+        if quote_id is not None and (not isinstance(quote_id, str) or str(UUID(quote_id)) != quote_id):
+            raise RequestError(400, "The linked quote ID is invalid.")
+        values["quote_id"] = quote_id
+        return values
     if not values["received_date"]:
         raise RequestError(400, "Enter the first date the request was received.")
     approved = body.get("approved")
@@ -175,6 +217,22 @@ def quote_review(db, number, site, request_number=""):
             review_inputs.append(request_key)
         token = hashlib.sha256(json.dumps(review_inputs).encode()).hexdigest()
     return {"matches": matches, "review_token": token}
+
+
+def check_termination_link(db, values, existing):
+    quote_id = values["quote_id"]
+    if existing is not None and quote_id != existing["quote_id"]:
+        raise RequestError(400, "The linked quote cannot be changed after saving.")
+    if quote_id is None:
+        return
+    if existing is not None:
+        source = existing
+    else:
+        source = db.execute("SELECT team, site FROM quotes WHERE id = ?", (quote_id,)).fetchone()
+        if source is None:
+            raise RequestError(400, "The linked quote could not be found.")
+    if (values["team"], values["site"]) != (source["team"], source["site"]):
+        raise RequestError(409, "The team or site differs from the linked quote. Reopen the record.")
 
 
 class Handler(BaseHTTPRequestHandler):
@@ -264,14 +322,14 @@ class Handler(BaseHTTPRequestHandler):
                 linked = item["candidate"] if action=="link" else None
                 if linked:
                     received = json.loads(item["draft"])["received_date"]
-                    db.execute("UPDATE quotes SET received_date=?,version=version+1 WHERE id=? AND received_date>?",
+                    db.execute("UPDATE quotes SET received_date=?,version=version+1 WHERE id=? AND (received_date='' OR received_date>?)",
                                (received,linked,received))
                 db.execute("UPDATE mail_items SET status=?,quote_id=? WHERE id=?", (action,linked,item["id"]))
                 return 200, {"saved": True}
         record_id = body.get("id") if create else tail
         if not isinstance(record_id, str) or str(UUID(record_id)) != record_id:
             raise RequestError(400, "The record ID is invalid.")
-        values = validate(body)
+        values = validate(body, table)
         with closing(connect(self.server.db_path)) as db, db:
             db.execute("BEGIN IMMEDIATE")
             query = f"SELECT * FROM {table} WHERE id = ?"
@@ -281,6 +339,8 @@ class Handler(BaseHTTPRequestHandler):
                     return 200, record(existing)
                 raise RequestError(409, "This record has already been saved. Open it from the list.")
             mail_id = body.get("mail_id") if create else None
+            if mail_id is not None and table != "quotes":
+                raise RequestError(400, "Only quotes can be linked to a mailbox request.")
             if mail_id is not None:
                 self.pending_mail(db, mail_id)
             if create and table == "quotes" and mail_id is None:
@@ -292,6 +352,8 @@ class Handler(BaseHTTPRequestHandler):
                 raise RequestError(400, "The record version is missing. Reopen the record.")
             if not create and (existing is None or existing["version"] != body["version"]):
                 raise RequestError(409, "This record has changed. Close the form and reopen the latest version.")
+            if table == "terminations":
+                check_termination_link(db, values, existing)
             if create:
                 columns = ", ".join(values)
                 params = ", ".join("?" for _ in values)

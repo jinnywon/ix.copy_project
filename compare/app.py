@@ -36,7 +36,9 @@ if pw:
 # 같은 주소의 다른 화면으로 가는 메뉴: /compare(이 앱), /setup·/extra(xero-setup Node 앱이 같은 서버에서 앞단으로 돈다).
 # SETUP_URL 환경변수를 주면 다른 서버 주소로 보낼 수 있다(비우면 같은 주소).
 SETUP_URL = os.environ.get("SETUP_URL", "").rstrip("/")
-st.markdown(
+sor_preview = os.environ.get("IX_SOR_PREVIEW") == "1"
+menu = st.container(key="ix_views") if sor_preview else st
+menu_html = (
     """<style>
     .ix-nav{display:flex;gap:.4rem;margin:-1rem 0 .6rem 0}
     .ix-nav a{padding:.35rem .9rem;border-radius:.5rem;font-size:.9rem;font-weight:600;text-decoration:none;color:#555;border:1px solid #e3e6ea}
@@ -46,7 +48,8 @@ st.markdown(
     </style>"""
     # 아래 HTML 은 들여쓰지 않는다. </style> 다음 줄이 4칸 들여쓰기면 마크다운이 코드 블록으로 보고 태그를 글자로 찍는다.
     + '<div class="ix-nav">'
-    + '<a class="on" href="%s/compare/" target="_self">Invoice Review</a>' % SETUP_URL
+    + ('<label class="ix-view"><input type="radio" name="ix-view" checked>Invoice Review</label>'
+       if sor_preview else '<a class="on" href="%s/compare/" target="_self">Invoice Review</a>' % SETUP_URL)
     + '<a href="%s/setup" target="_self">Xero-Setup</a>' % SETUP_URL
     + '<a href="%s/extra" target="_self">Extra-Xero</a>' % SETUP_URL
     + '<a class="skills-link" href="%s/accounts/skills" target="_self"><span class="sk-star">★</span><span class="sk-txt">Skills</span><span class="sk-star2">✦</span></a>' % SETUP_URL
@@ -54,9 +57,32 @@ st.markdown(
     + '<a href="%s/accounts/outstanding" target="_self">Outstanding payments</a>' % SETUP_URL
     + '<a href="%s/xero-app" target="_self">Apps</a>' % SETUP_URL
     + '<a href="%s/accounts/info" target="_self">Information</a>' % SETUP_URL
-    + "</div>",
-    unsafe_allow_html=True,
+    + ('<label class="ix-view"><input id="ix-sor-tab" type="radio" name="ix-view" aria-controls="ix-sor-panel">SOR Quote/Termi</label>' if sor_preview else "")
+    + "</div>"
 )
+
+if sor_preview:
+    menu.html(menu_html)
+    # All original invoice widgets follow this menu in the main Streamlit column.
+    # Switching views hides them in place so uploaded files and unsaved fields survive.
+    menu.markdown("""
+<style>
+.ix-nav:has(.ix-view) { flex-wrap:wrap; align-items:center }
+.ix-nav .ix-view { position:relative; cursor:pointer; margin:0; padding:.35rem .9rem;
+  border:1px solid #e3e6ea; border-radius:.5rem; color:#555; font-size:.9rem; font-weight:600 }
+.ix-view input { position:absolute; opacity:0; width:1px; height:1px }
+.ix-nav .ix-view:hover { background:#f2f4f7 }
+.ix-nav .ix-view:has(:checked) { color:#0a7ab8; border-color:#bfe6f8; background:#e8f6fd }
+.ix-view:has(:focus-visible) { outline:2px solid #16799f; outline-offset:2px }
+#ix-sor-panel { display:none; width:100%; height:max(260px,calc(100dvh - 180px)); border:0 }
+.st-key-ix_views:has(#ix-sor-tab:checked) #ix-sor-panel { display:block }
+.st-key-ix_views:not(:has(#ix-sor-tab:checked)) [data-testid="stElementContainer"]:has(#ix-sor-panel) { display:none }
+:is(.st-key-ix_views, :has(> .st-key-ix_views)):has(#ix-sor-tab:checked) ~ * { display:none !important }
+</style>
+<iframe id="ix-sor-panel" title="SOR Quote/Termi" loading="lazy" src="/sor/#ALL"></iframe>
+""", unsafe_allow_html=True)
+else:
+    st.markdown(menu_html, unsafe_allow_html=True)
 
 st.title("Invoice Review")
 st.caption("Xero Repeating Invoice 와 서브 인보이스 파일을 비교해 담당자별 마진 엑셀을 만들어 줍니다.")
