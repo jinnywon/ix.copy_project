@@ -847,6 +847,32 @@ function parseFromText(text: string): ParsedQuoteData {
     });
   }
 
+  // "Cost of 6-Monthly Bins Wash Service: $78.00+gst per service / $156.00= …" (owner, 14 Dec 2026: it was left out).
+  // Also Quarterly / Monthly / Annual / N-Monthly. Charged per month = per service x visits a year / 12.
+  const binWashSvc = text.match(/Cost of ((\d+)\s*[- ]?\s*Monthly|Quarterly|Monthly|Annual|Yearly|Bi-?annual|Half[- ]?yearly)\s*Bins?\s*Wash(?:\s*(?:&|and)\s*Disinfect)?\s*(?:Clean(?:ing)?\s*)?Service[^$]{0,40}?\$([\d,.]+)\s*\+?\s*gst\s*per\s*(?:service|clean|visit)/i);
+  if (binWashSvc) {
+    const per = parseFloat(binWashSvc[3].replace(/,/g, ""));
+    const word = binWashSvc[1].toLowerCase();
+    const n = binWashSvc[2] ? parseInt(binWashSvc[2], 10) : 0;
+    const visits = n ? Math.max(1, Math.round(12 / n)) : /quarter/.test(word) ? 4 : /^monthly/.test(word) ? 12 : /annual|yearly/.test(word) && !/bi|half/.test(word) ? 1 : 2;
+    const label = n ? `${n}-Monthly` : binWashSvc[1].replace(/\s+/g, " ").replace(/^./, (c) => c.toUpperCase());
+    const monthly = parseFloat(((per * visits) / 12).toFixed(2));
+    let detail = "";
+    const dm = text.match(/(\d+)\s*Units?\s*[|,]?\s*(?:Bins?:?\s*)?((?:[RYGBPW][-\s]*\d+\s*\(\d+L?\)\s*[|,&\s]*)+)/i);
+    if (dm) detail = formatBinColors(dm[2], dm[1]);
+    lineItems.push({
+      id: String(idCounter++),
+      itemCode: "BM",
+      description: [`${label} Bins wash & disinfect clean`, detail, `${per.toFixed(2)} per service`, `${monthly.toFixed(2)} per month`].filter(Boolean).join("\n"),
+      quantity: 1,
+      unitAmount: monthly,
+      accountCode: "200",
+      taxType: "OUTPUT",
+      frequency: "Custom",
+      perServiceAmount: per,
+    });
+  }
+
   const gardenVisits = text.match(/Cost of (\d+)\s*visits?\s*per\s*annum\s*Garden\s*(?:Maintenance)?[:\s(]*[^$]*?\$([\d,.]+)/i);
   const gardenFreq = text.match(/Cost of (Weekly|Fortnightly|Monthly|Quarterly)\s*Garden\s*(?:Maintenance)?[:\s(]*[^$]*?\$([\d,.]+)/i);
   const gardenNMonthly = text.match(/Cost of (\d+)\s*monthly\s*Garden\s*(?:Maintenance)?[:\s(]*[^$]*?\$([\d,.]+)/i);

@@ -8,7 +8,7 @@
     "build": "tsx script/build.ts",
     "start": "node dist/index.cjs",
     "check": "tsc",
-    "test": "tsx tests/test_sales_contact_resolution.ts && tsx tests/test_stanton_work_order.ts && node tests/test_extract_addr_from_contact.cjs && tsx tests/test_storage.ts && tsx tests/test_generic_text_detail.ts && tsx tests/test_flagged_summary.ts && tsx tests/test_bar_key.ts && tsx tests/test_regular_cleaning.ts && tsx tests/test_accounts_email.ts && tsx tests/test_suv_schedule.ts && tsx tests/test_home_week.ts"
+    "test": "tsx tests/test_sales_contact_resolution.ts && tsx tests/test_stanton_work_order.ts && node tests/test_extract_addr_from_contact.cjs && tsx tests/test_storage.ts && tsx tests/test_generic_text_detail.ts && tsx tests/test_flagged_summary.ts && tsx tests/test_bar_key.ts && tsx tests/test_regular_cleaning.ts && tsx tests/test_accounts_email.ts && tsx tests/test_suv_schedule.ts && tsx tests/test_home_week.ts && tsx tests/test_quote_bins_wash.ts"
   },
   "dependencies": {
     "@anthropic-ai/sdk": "^0.128.0",

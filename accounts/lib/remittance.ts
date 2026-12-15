@@ -21,10 +21,14 @@ function boxes(): Box[] {
   const main = (process.env.REMIT_MAILBOXES || process.env.REMIT_MAILBOX || "remittance@timelesscommercial.com.au")
     .split(",").map((s) => s.trim()).filter(Boolean)
     .map((address) => ({ address, tenant: process.env.REMIT_TENANT_ID ?? "" }));
+  // owner, 14 Dec 2026: TPM remittances also arrive in accounts@timelesscleaning.com.au (same Microsoft tenant)
+  for (const address of GENERAL_BOXES) if (!main.some((b) => b.address.toLowerCase() === address)) main.push({ address, tenant: process.env.REMIT_TENANT_ID ?? "" });
   const tf = process.env.REMIT_TF_TENANT_ID && process.env.REMIT_TF_MAILBOX
     ? [{ address: process.env.REMIT_TF_MAILBOX, tenant: process.env.REMIT_TF_TENANT_ID }] : [];
   return [...main, ...tf];
 }
+// general inboxes (bills, invoices, everything): only emails that look like a payment have their attachments read
+const GENERAL_BOXES = ["accounts@timelesscleaning.com.au"];
 
 const toks = new Map<string, { v: string; until: number }>();
 async function token(tenant: string): Promise<string> {
@@ -130,7 +134,7 @@ async function readOne(box: Box, m: Msg): Promise<Remit> {
   const hit = cache.get(ckey(box, m.id));
   if (hit && Date.now() - hit.at < KEEP) return hit.r;
   let text = m.body?.content ?? "", pdfErr = false;
-  if (m.hasAttachments) {
+  if (m.hasAttachments && (!GENERAL_BOXES.includes(box.address.toLowerCase()) || PAYMENT.test(`${m.subject ?? ""}\n${text}`))) {
     const list = await graph<{ value?: { id: string; name?: string; contentType?: string; size?: number }[] }>(
       box, `/messages/${m.id}/attachments?$select=id,name,contentType,size`,
     );

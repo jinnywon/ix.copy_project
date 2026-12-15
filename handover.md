@@ -27,3 +27,22 @@
 - [견적대장 도입 커밋](https://github.com/jinnywon/ix.copy_project/commit/575a200)과 [메일 연결 커밋](https://github.com/jinnywon/ix.copy_project/commit/9bbd014)에서 변경 배경에 해당하는 코드를 확인할 수 있습니다.
 - `sor/`에서 `npm test` 3건과 `python3 -B -m unittest test_mail_intake` 5건 통과. 중복 수신, 타 팀 전달, 다른 작업의 신규 등록, 첨부 오류, 검토 후 저장을 포함합니다.
 - 다음 확인 사항은 테스트 서버에 사서함 도메인과 Graph 앱 권한을 설정한 뒤 실제 양식에서 자동 등록·검토 대기 결과를 대조하는 것입니다. 설정 항목은 [README](README.md)에 있습니다.
+
+## 2026-12-15 · 원본 추가 기능 반영
+
+비교한 [원본 버전](https://github.com/Timeless15000/ix/commit/5bd5a07c7dc58cd0210db4625b2197c87b481fe4)에서 다음 기능을 가져왔습니다.
+
+| 어디에서 확인하나요? | 달라진 점과 확인 예시 |
+|---|---|
+| Accounts → Rep Check → Due list / Monthly report | Xero에 적힌 작업월을 원문대로 표시합니다. 예를 들어 분기 작업에 두 달만 적혀 있으면 횟수 불일치 경고를 확인할 수 있습니다. 작업월이 없거나 HOLD인 항목은 Due list에서 제외합니다. |
+| Accounts 송금명세 조회 / Rec Auto OK | TPM 회계 사서함도 송금명세 검색에 포함됩니다. Lifetime Care 명세가 링크로만 온 경우 PDF 전달이 필요하다는 안내를 확인할 수 있습니다. |
+| Setup 견적서 가져오기 | 정기 쓰레기통 세척을 별도 BM 항목으로 읽습니다. 예를 들어 6개월마다 78달러이면 월 금액은 13달러입니다. SOR 견적대장과 별도인 Setup 파서에서만 적용됩니다. |
+| Outlook 바 → Shortcuts in: All apps | Outlook 밖의 입력란에서 단축어 뒤에 Tab을 눌러도 확장됩니다. Windows에서 실제 웹 입력란의 포커스 이동과 확장은 추가 확인이 필요합니다. |
+
+검증 결과 Accounts 테스트 193건과 타입 검사, Setup 전체 테스트와 타입 검사, SOR 화면 로직 8건과 메일 처리 5건이 통과했습니다. Accounts 타입 검사는 `next typegen` 후 `npm run check`로 재현할 수 있습니다. Rec Auto OK 북마클릿은 자바스크립트 구문을 검사했습니다. 실제 Xero 거래, Microsoft 사서함 및 Windows 단축키는 실행하지 않았습니다.
+
+이번 원본에서 별도로 남긴 항목은 다음과 같습니다.
+
+- `setup/server/file-parser.ts`의 팀 번호 판정·일회성 작업 재배치·추천 항목 제외는 기존 견적 처리 기준 변경이어서 제외했습니다. 해당 원본 테스트 중 신규 세척 항목만 분리해 검증했습니다.
+- `accounts/lib/remittance-match.ts`, `accounts/lib/rep-check-review.ts`의 기존 판독 규칙 교체 및 `xero-apps/Timeless_App.html`의 SuperChoice 자동 승인 조건 변경은 독립적인 기존 동작 수정이어서 제외했습니다.
+- `xero-apps/outlook-setup/OUTLOOK_shortcuts.ahk`의 입력 진단 로그는 프로그램과 창 제목까지 기록하므로 수집 범위 결정 전 보류했습니다. 한글 입력 모드 판정 교체도 이번 추가 기능 범위에서 제외했습니다.

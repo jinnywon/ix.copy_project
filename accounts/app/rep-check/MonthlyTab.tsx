@@ -67,7 +67,7 @@ export function MonthlyTab({ shortCodes, keep, isAccounts, thisMonth, showRef }:
               </td>
               {showRef && <td>{d.ref}</td>}
               <td style={{ whiteSpace: "normal", maxWidth: 380 }}>{d.item}</td>
-              <td>{d.due}</td>
+              <td style={{ whiteSpace: "pre-wrap" }}>{d.dueText ?? d.due}{d.warn && <div className="small danger">⚠ {d.warn}</div>}</td>
               <td className="num">{d.perService == null ? "" : fmt(d.perService)}</td>
             </tr>
           ))}

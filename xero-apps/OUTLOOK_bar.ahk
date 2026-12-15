@@ -28,7 +28,7 @@ SRC_FILES := ["ai.js", "auth.js", "flagged.js", "graph.js", "graph-read.js", "in
 IS_SOURCE := InStr(A_ScriptDir, "\ix\xero-apps")
 AUTO_UPDATE := !IS_SOURCE
 
-APPVER := 61                             ; 앱 버전 — 이 폴더의 무엇이든 고치면 +1 (바 파일뿐 아니라 src\*.js 포함)
+APPVER := 62                             ; 앱 버전 — 이 폴더의 무엇이든 고치면 +1 (바 파일뿐 아니라 src\*.js 포함)
 DATEVER := "02/08/2026"                 ; 오프라인 기본값. 아래에서 파일 수정날짜로 자동 대체.
 try DATEVER := FormatTime(FileGetTime(A_ScriptFullPath, "M"), "dd/MM/yyyy")  ; 이 파일 마지막 수정일 = 버전 날짜
 
@@ -46,7 +46,7 @@ DESC := Map(
     "hide",           ["바를 작업표시줄로 내립니다. 작업표시줄 아이콘을 누르면 다시 보입니다.", "Minimizes the bar to the taskbar. Click its taskbar icon to show it again."],
     "update",         ["바와 답장 인사말 키(Shift+Enter Hi/Dear, m/a+Enter)를 지금 바로 최신으로 받습니다. 이상할 때 먼저 눌러 보세요.", "Gets the latest bar and reply greeting keys (Shift+Enter Hi/Dear, m/a + Enter) now. Press this first if something looks wrong."],
     "shortcuts",      ["메모장으로 내 단축키 파일을 엽니다. '단축키 = 내용' 을 적고 저장하면 바로 적용됩니다.", "Opens your shortcuts file in Notepad. Write 'shortcut = text' and save; it works at once."],
-    "scope",          ["단축키가 작동할 곳을 바꿉니다: Outlook 에서만 / 모든 프로그램(단축키 뒤에 스페이스). 단축키는 바를 닫아도 작동합니다.", "Switches where shortcuts work: Outlook only / all apps (press space after the shortcut). Shortcuts work even when the bar is closed."],
+    "scope",          ["단축키가 작동할 곳을 바꿉니다: Outlook 에서만 / 모든 프로그램(단축키 뒤에 스페이스 또는 Tab). 단축키는 바를 닫아도 작동합니다.", "Switches where shortcuts work: Outlook only / all apps (press space or Tab after the shortcut). Shortcuts work even when the bar is closed."],
 )
 helpFor := Map()                        ; 버튼 hwnd → 설명 id (우클릭 설명용)
 titleCtrl := ""                         ; 직접 만든 제목줄 글자
@@ -1138,7 +1138,7 @@ ShortcutNotes() {
          . "; 다른 프로그램(카톡, 워드...)에서도 쓰려면 바의 [Shortcuts in: ...] 버튼을 눌러 All apps 로 바꾸세요.`n"
          . "; 그때는 단축키 뒤에 스페이스를 쳐야 바뀝니다.`n"
          . "; To use them in other apps (KakaoTalk, Word...), click the bar button [Shortcuts in: ...] to switch to All apps.`n"
-         . "; There, the shortcut turns into the text only when you press space after it.`n"
+         . "; There, the shortcut turns into the text only when you press space or Tab after it.`n"
          . ";`n"
          . "; 긴 내용(메일 본문 등)은  단축키 =  뒤를 비우고 다음 줄부터 적습니다. 다음 단축키 줄 전까지가 내용입니다.`n"
          . "; For long text (an email body), leave  shortcut =  empty and write the text on the following lines.`n"
@@ -1270,7 +1270,7 @@ ToggleShortcutScope(*) {
     IniWrite(shortcutScope, ini, "cfg", "shortcutScope")   ; the shortcuts program reads it within 2 s
     Build()
     if (shortcutScope = "all")
-        Tip("단축키: 모든 프로그램. Outlook 밖에서는 단축키 뒤에 스페이스`nShortcuts: all apps. Outside Outlook press space after the shortcut", 5000)
+        Tip("단축키: 모든 프로그램. Outlook 밖에서는 단축키 뒤에 스페이스 또는 Tab`nShortcuts: all apps. Outside Outlook press space or Tab after the shortcut", 5000)
     else
         Tip("단축키: Outlook 에서만`nShortcuts: Outlook only", 3000)
 }

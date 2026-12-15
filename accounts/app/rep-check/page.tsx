@@ -105,8 +105,8 @@ export default function RepCheckPage() {
 
   const downloadCsv = () => {
     const esc = (v: unknown) => `"${String(v ?? "").replace(/"/g, '""')}"`;
-    const rows = [["Org", "Site", "Reference", "Item", "Due", "Per service", "Line amount", "State"],
-      ...dueList.map((d) => [d.org, d.site, d.ref, d.item, d.due, d.perService ?? "", d.amount, STATE_TEXT[d.state]])];
+    const rows = [["Org", "Site", "Reference", "Item", "Due", "Per service", "Line amount", "State", "Schedule warning"],
+      ...dueList.map((d) => [d.org, d.site, d.ref, d.item, d.dueText ?? d.due, d.perService ?? "", d.amount, STATE_TEXT[d.state], d.warn ?? ""])];
     const blob = new Blob(["﻿" + rows.map((r) => r.map(esc).join(",")).join("\r\n")], { type: "text/csv;charset=utf-8" });
     const a = document.createElement("a");
     a.href = URL.createObjectURL(blob);
@@ -236,9 +236,8 @@ export default function RepCheckPage() {
             {STATES.map(([k, label]) => <button key={k} className={state === k ? "on" : ""} onClick={() => setState(k)}>{label}</button>)}
           </div>
           <p className="hint">
-            Every repeating line for work that is not done every month: months written (&quot;Feb May Aug Nov&quot;, &quot;Next due Nov 2026&quot;),
-            {" "}or only &quot;Quarterly&quot; / &quot;Annual&quot; / under 12 visits a year (shown as &quot;no month&quot; — add the months in Xero),
-            {" "}all organisations. This month = {monthText}.
+            Every repeating line for work that is not done every month and has its scheduled months written (&quot;Feb May Aug Nov&quot;, &quot;03 06 09 12&quot;,
+            {" "}&quot;Due Dec&quot;, &quot;Next due Nov 2026&quot;); lines on HOLD are left out. All organisations. This month = {monthText}.
           </p>
           <div className="summary">
             <div><span className="muted">Lines</span><b>{dues.length}</b></div>
@@ -277,7 +276,7 @@ export default function RepCheckPage() {
                     </td>
                     {showRef && <td>{d.ref}</td>}
                     <td style={{ whiteSpace: "normal", maxWidth: 360 }}>{d.item}</td>
-                    <td>{d.due}</td>
+                    <td style={{ whiteSpace: "pre-wrap" }}>{d.dueText ?? d.due}{d.warn && <div className="small danger">⚠ {d.warn}</div>}</td>
                     <td className="num">{d.perService == null ? "" : fmt(d.perService)}</td>
                     <td className="num">{fmt(d.amount)}</td>
                     <td className={d.state === "this" || d.state === "passed" ? "danger" : ""}>{STATE_TEXT[d.state]}</td>

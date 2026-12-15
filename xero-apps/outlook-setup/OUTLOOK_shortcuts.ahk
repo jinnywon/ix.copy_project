@@ -6,7 +6,7 @@
 ;   Reads shortcuts.txt in the OUTLOOK bar folder ("shortcut = text", the bar's [Shortcuts] button opens it)
 ;   and the scope from OUTLOOK_bar.ini ([cfg] shortcutScope = outlook / all, the bar's [Shortcuts in: ...] button).
 ;   outlook = in Outlook only, the shortcut turns into the text when Enter is pressed after it.
-;   all     = also in other apps (KakaoTalk, Word...), there only when space is pressed after it.
+;   all     = also in other apps (KakaoTalk, Word, Chrome...), there when space or Tab is pressed after it.
 ; The bar writes its folder into bar.txt next to this file and installs / updates / starts this program.
 ; Installed in %LOCALAPPDATA%\TimelessShortcuts. Starts at logon (Startup shortcut) and a keep-alive task
 ; starts it again every 10 minutes when it is not running (#SingleInstance Ignore: a second start does nothing).
@@ -127,15 +127,16 @@ HangulOn() {
     return open != 0
 }
 
-; end characters are global: outside Outlook (All apps) space only, in Outlook Enter only
-; (no dot / comma - writing "c1." must not fire a shortcut)
+; end characters are global: outside Outlook (All apps) space or Tab, in Outlook Enter only
+; (no dot / comma - writing "c1." must not fire a shortcut). Tab (2026-12-14): in web forms (email box) people
+; type bbb and Tab to the next box - bbb stayed "bbb" because only space worked.
 ShortcutEndCharsTick(*) {
     global hsEndMode
     want := IsOtherAppOn() ? "space" : "enter"
     if (want = hsEndMode)
         return
     hsEndMode := want
-    try Hotstring("EndChars", (want = "space") ? " " : "`n")
+    try Hotstring("EndChars", (want = "space") ? " `t" : "`n")
 }
 
 ; shortcuts.txt -> hotstrings. Works only when the file's time changes (2 s timer).

@@ -212,10 +212,73 @@ export function starFixes(org: string, templates: RepTemplate[], inv: Ym, opts: 
 
 // ---- Due list ----
 
-export interface DueInfo { months: number[]; next: Ym | null; text: string }
+export interface DueInfo { months: number[]; next: Ym | null; text: string; warn?: string }
 
-/** When periodic work is due, from a line's description; null when it says nothing (or only "due to …"). */
+// Months a year for each service frequency (owner, 14 Dec 2026). Monthly work has no scheduled months.
+const FREQ_COUNT: [RegExp, number][] = [
+  [/\b(?:yearly|annual(?:ly)?|12\s*[-\s]?monthly)\b/i, 1],
+  [/\b(?:(?:6|six)\s*[-\s]?monthly|half[\s-]*yearly|bi[\s-]*annual(?:ly)?)\b/i, 2],
+  [/\b(?:quarterly|(?:3|three)\s*[-\s]?monthly)\b/i, 4],
+  [/\b(?:2|two)\s*[-\s]?monthly\b/i, 6],
+];
+/** The service frequency written first in a description and its months a year ("Quarterly" → 4); null if none. */
+export function frequencyOf(desc: string): { word: string; count: number } | null {
+  let best: { word: string; count: number; at: number } | null = null;
+  for (const [re, count] of FREQ_COUNT) {
+    const r = re.exec(desc);
+    if (r && (!best || r.index < best.at)) best = { word: r[0].trim(), count, at: r.index };
+  }
+  return best && { word: best.word, count: best.count };
+}
+
+/**
+ * Every line break as "\n" (owner, 15 Dec 2026): Xero can send "\r\n", "\r", "\u2028" or "\u2029", and the schedule rules
+ * read a description line by line — "03 06 09 12" must be a line of its own whatever the break.
+ */
+export const oneBreak = (s: string) => s.replace(/\r\n?|[\u2028\u2029]/g, "\n");
+
+/** Every frequency written in a description, one per months-a-year count (first wording kept): "3 Monthly", "2 Monthly". */
+export function frequenciesOf(desc: string): { word: string; count: number }[] {
+  const found: { word: string; count: number; at: number }[] = [];
+  for (const [re, count] of FREQ_COUNT) {
+    const r = new RegExp(re.source, "i").exec(desc);
+    if (r) found.push({ word: r[0].trim(), count, at: r.index });
+  }
+  return found.sort((a, b) => a.at - b.at).map(({ word, count }) => ({ word, count }));
+}
+
+/**
+ * When periodic work is due, from a line's description; null when it says nothing (or only "due to …"). The months
+ * written are trusted; `warn` says when they do not fit (owner, 14–15 Dec 2026):
+ *   - "N visits per annum" written → N months expected (it covers mixed schedules: "Apr to Sep – 3 Monthly / Oct to Mar –
+ *     2 Monthly"); a single frequency that disagrees with N is flagged separately ("Quarterly but 6 visits per annum");
+ *   - no visit count, one frequency → that frequency's months ("Quarterly" 4);
+ *   - no visit count, different frequencies → no month-count warning (the count cannot be known).
+ */
 export function dueInfo(desc: string): DueInfo | null {
+  desc = oneBreak(desc);
+  const d = scheduleOf(desc);
+  if (!d || !d.months.length) return d;
+  const s = desc.replace(/\bdue\s+to\b[^\n]*/gi, " ");
+  const n = d.months.length, written = `${n} month${n === 1 ? "" : "s"} written`;
+  const fs = frequenciesOf(s);
+  const pa = /\b(\d+)\s+visits?\s+(?:per|a)\s+(?:annum|year)\b/i.exec(s);
+  const warn: string[] = [];
+  if (pa) {
+    const v = +pa[1];
+    if (v !== n) warn.push(`${pa[0].trim()}: ${written} (expected ${v})`);
+    if (fs.length === 1 && fs[0].count !== v) warn.push(`${fs[0].word} but ${pa[0].trim()} — check the frequency (${fs[0].word} = ${fs[0].count} a year)`);
+  } else if (fs.length === 1 && fs[0].count !== n) {
+    warn.push(`${fs[0].word}: ${written} (expected ${fs[0].count})`);
+  }
+  return warn.length ? { ...d, warn: warn.join("; ") } : d;
+}
+
+// one month on its own line: "12", "(06)", "Dec", "December" — read only for non-monthly work (owner, 14 Dec 2026)
+const ONE_NUM = /^\(?\s*(0[1-9]|1[0-2])\s*\)?$/;
+const ONE_NAME = /^\(?\s*(jan(?:uary)?|feb(?:ruary)?|mar(?:ch)?|apr(?:il)?|may|june?|july?|aug(?:ust)?|sep(?:t(?:ember)?)?|oct(?:ober)?|nov(?:ember)?|dec(?:ember)?)\.?\s*\)?$/i;
+
+function scheduleOf(desc: string): DueInfo | null {
   const s = desc.replace(/\bdue\s+to\b[^\n]*/gi, " ");
   const nx = new RegExp(`\\b(?:next\\s*)?due\\b\\s*(?:is|on|in)?\\s*:?\\s*(?:\\d{1,2}\\s+)?${MON_RE}\\s*,?\\s*(\\d{4}|\\d{2})(?![\\d/])`, "i").exec(s);
   if (nx) {
@@ -235,12 +298,45 @@ export function dueInfo(desc: string): DueInfo | null {
     const months = [...new Set((only[0].match(new RegExp(MON_RE, "gi")) ?? []).map((w) => MON.indexOf(w.toLowerCase().slice(0, 3)) + 1))].sort((a, b) => a - b);
     if (months.length >= 2) return { months, next: null, text: only[0].trim() };
   }
+  // a line of month numbers (owner, 14 Dec 2026): "03 06 09 12", "02, 05, 08, 11", "(06, 12)", "(01 04 07 10)",
+  // "(02/05/08/11)", "Due 3 6 9 12". The whole line is the list: two-digit months 01–12 in rising order (any 1–2 digit
+  // after "Due"), separated by spaces or commas; slashes only inside brackets with 3+ months. So dates ("06, 20/11",
+  // "02,05/10", "15/10/2026"), prices ("179.48"), quantities and billing months ("112026", "11/2026") are not read.
+  const nums = numericMonths(s);
+  if (nums) return { months: nums.months, next: null, text: nums.text };
   // not monthly work, no month written (owner, 5 Nov 2026: "list everything that is not done every month") — on the
   // list with no due month: Quarterly / 6 monthly / Annual …, or fewer than 12 visits a year
   const pa = /\b(\d+)\s+visits?\s+(?:per|a)\s+(?:annum|year)\b/i.exec(s);
   const fq = /\b(quarterly|half[\s-]*yearly|bi[\s-]*annual(?:ly)?|six[\s-]*monthly|\d+\s*[-\s]?monthly|annual(?:ly)?|yearly|every\s+\d+\s+(?:months|weeks))\b/i.exec(s)
     ?? (pa && +pa[1] < 12 ? pa : null);
-  if (fq && !/^\s*1\s*[-\s]?monthly$/i.test(fq[0])) return { months: [], next: null, text: fq[0].trim() };
+  if (!fq || /^\s*1\s*[-\s]?monthly$/i.test(fq[0])) return null;
+  // a single month on its own line, with that non-monthly frequency ("Yearly" + "12" / "Dec")
+  if (!/weeks/i.test(fq[0])) {
+    for (const raw of s.split("\n")) {
+      const line = raw.trim();
+      let r: RegExpExecArray | null;
+      if ((r = ONE_NUM.exec(line))) return { months: [+r[1]], next: null, text: line };
+      if ((r = ONE_NAME.exec(line))) return { months: [MON.indexOf(r[1].toLowerCase().slice(0, 3)) + 1], next: null, text: line };
+    }
+  }
+  return { months: [], next: null, text: fq[0].trim() };
+}
+
+/** A description line that is only a list of month numbers ("03 06 09 12") → [3, 6, 9, 12]; null otherwise. */
+export function numericMonths(desc: string): { months: number[]; text: string } | null {
+  for (const raw of desc.split("\n")) {
+    const line = raw.trim();
+    let body: string | null = null, loose = false;
+    let r: RegExpExecArray | null;
+    if ((r = /^due\s*(?:in|on)?\s*:?\s*\(?\s*([\d\s,]+?)\s*\)?$/i.exec(line))) { body = r[1]; loose = true; }
+    else if ((r = /^\(\s*(\d{2}(?:\s*\/\s*\d{2}){2,})\s*\)$/.exec(line))) body = r[1].replace(/\//g, " ");
+    else if ((r = /^\(?\s*(\d{2}(?:\s*,?\s+\d{2}|\s*,\s*\d{2})+)\s*\)?$/.exec(line))) body = r[1];
+    if (!body) continue;
+    const parts = body.split(/[\s,]+/).filter(Boolean);
+    if (parts.length < 2 || parts.some((p) => !(loose ? /^\d{1,2}$/ : /^\d{2}$/).test(p))) continue;
+    const months = parts.map(Number);
+    if (months.every((m, i) => m >= 1 && m <= 12 && (i === 0 || m > months[i - 1]))) return { months, text: line };
+  }
   return null;
 }
 
@@ -253,19 +349,28 @@ export function perService(desc: string): number | null {
 export type DueState = "this" | "next" | "passed" | "";
 export interface DueRow {
   org: string; id: string; cid: string; site: string; ref: string; item: string; due: string; months: number[]; next: string;
+  /** the schedule as written in Xero ("03 06 09 12", "Due Dec", "(06, 12)") — shown on screen (owner, 15 Dec 2026); `due` keeps
+   *  the months read from it ("Mar Jun Sep Dec") for sorting. Missing on Monthly reports saved before 15 Dec 2026. */
+  dueText?: string;
   perService: number | null; amount: number; state: DueState;
+  /** months written ≠ the frequency ("Quarterly: 2 months written (expected 4)"); the months are still used */
+  warn?: string;
 }
 
-/** Every line with a due wording, on every live template. `inv` = this month. */
+const HOLD = /\bhold\b/i; // "ON HOLD", "Schedule on hold", "HOLD until further notice" (not "holder", "household")
+
+/** Every line with a scheduled month, on every live template, except lines on hold. `inv` = this month. */
 export function dueRows(org: string, templates: RepTemplate[], inv: Ym): DueRow[] {
   const cur = idx(inv), nxt = cur + 1;
   const out: DueRow[] = [];
   for (const t of templates) {
     if (!isLive(t)) continue;
     for (const l of t.LineItems ?? []) {
-      const desc = l.Description ?? "";
+      const desc = oneBreak(l.Description ?? "");
       const d = dueInfo(desc);
-      if (!d) continue;
+      // listed only with an actual scheduled month (months or a next-due month), and never when it says HOLD
+      // (owner, 15 Dec 2026: "2 monthly" alone → not listed; "… | ON HOLD" → not listed, months or not)
+      if (!d || (!d.months.length && !d.next) || HOLD.test(desc)) continue;
       let state: DueState = "";
       if (d.next) {
         const i = idx(d.next);
@@ -276,8 +381,10 @@ export function dueRows(org: string, templates: RepTemplate[], inv: Ym): DueRow[
         org, id: t.RepeatingInvoiceID, cid: t.Contact?.ContactID ?? "", site: t.Contact?.Name ?? "", ref: t.Reference ?? "",
         item: desc.split("\n")[0].replace(/^\s*\*+\s*/, "").trim(),
         due: d.next ? `Next due ${monthName(d.next.m)} ${d.next.y}` : d.months.length ? d.months.map(monthName).join(" ") : `${d.text} (no month)`,
+        dueText: d.text.replace(/[ \t]*\n[ \t]*/g, " ").trim(), // one line; spaces, commas and slashes as written
         months: d.months, next: d.next ? ymText(d.next) : "",
         perService: perService(desc), amount: Math.round(amountOf(l) * 100) / 100, state,
+        ...(d.warn ? { warn: d.warn } : {}),
       });
     }
   }

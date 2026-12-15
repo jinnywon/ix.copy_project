@@ -236,3 +236,10 @@ test("remittance: Strata Plus — the plan number only in the subject, glued ont
   assert.deepEqual(invTokens(st), ["41214", "42314"]);
   assert.deepEqual(remitItems(st, 148578), [{ inv: "41214", a: 66810 }, { inv: "42314", a: 81768 }]);
 });
+test("remittance: Lifetime Care / iCare PDF (Westpac PaymentsPlus), two invoices with the same amount (TPM, 14 Dec 2026)", async () => {
+  const { remitItems } = await import("../lib/remittance-match.ts");
+  const head = "FW: Remittance Advice 14 Dec 2026 from LIFETIME CARE AND SUPPORT AUTHORITY OF NEW SOUTH WALES - 779025503\nPayer Ref:01-100915000134492027\nReference No:1500013449\nDateInvoiceAmount Paid(AUD)\n";
+  const want = [{ inv: "33591", a: 12650 }, { inv: "33585", a: 12650 }];
+  assert.deepEqual(remitItems(head + "14 Dec 2026INV-33591126.50\n14 Dec 2026INV-33585126.50\n253.00\n", 25300), want);
+  assert.deepEqual(remitItems(head + "14 Dec 2026 INV-33591 126.50\n14 Dec 2026 INV-33585 126.50\n253.00\n", 25300), want);
+});

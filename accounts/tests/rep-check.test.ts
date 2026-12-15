@@ -74,6 +74,246 @@ test("dueRows: due this month / next month / next-due passed", () => {
   assert.deepEqual(r.map((x) => x.state), ["this", "next", "passed", ""]);
 });
 
+test("numeric month schedules: Due list and Monthly report read them the same way (owner, 14 Dec 2026)", async () => {
+  const { numericMonths, monthlyPart } = await import("../lib/rep-check.ts");
+  const ok: [string, number[]][] = [
+    ["03 06 09 12", [3, 6, 9, 12]], ["01 04 07 10", [1, 4, 7, 10]], ["02, 05, 08, 11", [2, 5, 8, 11]], ["03,06,09,12", [3, 6, 9, 12]],
+    ["(06, 12)", [6, 12]], ["(02 05 08 11)", [2, 5, 8, 11]], ["(02/05/08/11)", [2, 5, 8, 11]], ["Due 3 6 9 12", [3, 6, 9, 12]], ["Due: 03 09", [3, 9]],
+  ];
+  for (const [t, m] of ok) assert.deepEqual(numericMonths(t)?.months, m, t);
+  // not month schedules: service dates, prices, quantities, billing months, commencement codes, other numbers
+  for (const t of ["06, 20/11", "02,05/10", "15/10/2026", "03/11", "(02/05)", "179.48 per service", "112026", "11/2026", "1126",
+    "120/260", "2 x 3", "12 06", "03 06 13", "1 2", "01 01", "Garage x 9", "21 visits per annum", "05 10 15 20", "03 06 09 12 extra"])
+    assert.equal(numericMonths(t), null, t);
+  // month names still work; an explicit "Next due" still wins
+  assert.deepEqual(dueInfo("Quarterly\nMar Jun Sep Dec")?.months, [3, 6, 9, 12]);
+  assert.deepEqual(dueInfo("6 Monthly Carpark Hose Wash\n(01, 07)\n\n369.51/service\n\nNext due  Jan 2027")?.next, { y: 2027, m: 1 });
+  // real lines (Item rxClean, and a note line with no Item)
+  assert.deepEqual(dueInfo("Quarterly garage rooftop\n4 visits per annum\n03,06,09,12\n\n179.48 per service")?.months, [3, 6, 9, 12]);
+  assert.deepEqual(dueInfo("6 Monthly Carpet Steam Cleaning of the common area\n\n237.12/service\n\n(06, 12)")?.months, [6, 12]);
+  assert.equal(dueInfo("*Extra visit for missed bin collection by the council\n02,05/10"), null);
+
+  const DEC = { y: 2026, m: 12 };
+  const t = (id: string, desc: string, amt = 0, item?: string) => ({
+    RepeatingInvoiceID: id, Status: "AUTHORISED", Reference: "S1 [Month Year]", Contact: { Name: id, ContactID: "c" + id },
+    Schedule: { NextScheduledDateString: "2027-01-30" }, LineItems: [{ Description: desc, UnitAmount: amt, Quantity: 1, ItemCode: item }],
+  });
+  const list = [
+    t("a", "Quarterly garage rooftop\n03 06 09 12\n179.48 per service", 0, "rxClean"), // Item, due Dec
+    t("b", "Window cleaning\n01 04 07 10\n92.50/service"),                             // note line, due Jan
+    t("c", "Quarterly drains\nMar Jun Sep Dec\n98.53/service", 0, "rxClean"),         // month names, due Dec
+    t("d", "Quarterly gardening\n03,06,09,12\n140.42 per service", 46.8, "Gardening"), // billed monthly
+  ];
+  const rows = dueRows("SOR", list, DEC);
+  assert.deepEqual(rows.map((r) => [r.id, r.due, r.state]), [
+    ["a", "Mar Jun Sep Dec", "this"], ["b", "Jan Apr Jul Oct", "next"], ["c", "Mar Jun Sep Dec", "this"], ["d", "Mar Jun Sep Dec", "this"],
+  ]);
+  // Monthly report: same months; its extras-only and billed checks are unchanged
+  const part = monthlyPart("SOR", list, [{ Contact: { ContactID: "cc" }, LineItems: [{ Description: "*Quarterly drains | 10/12", UnitAmount: 98.53, Quantity: 1 }] }], DEC);
+  assert.deepEqual(part.notBilled.map((d) => d.id), ["a"]); // c billed, d has an amount (not an extra)
+  assert.deepEqual(part.nextDue.map((d) => d.id), ["b"]);
+});
+
+test("single scheduled month with a non-monthly frequency; month-count warning (owner, 14 Dec 2026)", async () => {
+  const { frequencyOf, monthlyPart } = await import("../lib/rep-check.ts");
+  const DEC = { y: 2026, m: 12 };
+  const due = (desc: string, amt = 0, item?: string) =>
+    dueRows("SOR", [{ RepeatingInvoiceID: "x", Status: "AUTHORISED", Contact: { Name: "" }, LineItems: [{ Description: desc, UnitAmount: amt, ItemCode: item }] }], DEC)[0];
+  const w = (f: string, m: string) => `${f} pressure wash\nGarage x 9\n${m}\n189.50/service`;
+  // [frequency, month line, Due shown, state, warning]
+  const cases: [string, string, string, string, string | undefined][] = [
+    ["Yearly", "12", "Dec", "this", undefined], ["Yearly", "Dec", "Dec", "this", undefined], ["Yearly", "December", "Dec", "this", undefined],
+    ["Annual", "(12)", "Dec", "this", undefined], ["Yearly", "06", "Jun", "", undefined], ["Yearly", "Jun", "Jun", "", undefined],
+    ["6 Monthly", "06 12", "Jun Dec", "this", undefined], ["6 Monthly", "Jun Dec", "Jun Dec", "this", undefined],
+    ["Half yearly", "Jun Dec", "Jun Dec", "this", undefined], ["Bi-annual", "06, 12", "Jun Dec", "this", undefined],
+    ["Quarterly", "03 06 09 12", "Mar Jun Sep Dec", "this", undefined], ["Quarterly", "Mar Jun Sep Dec", "Mar Jun Sep Dec", "this", undefined],
+    ["3 Monthly", "03 06 09 12", "Mar Jun Sep Dec", "this", undefined], ["3 Monthly", "Mar Jun Sep Dec", "Mar Jun Sep Dec", "this", undefined],
+    ["2 Monthly", "02 04 06 08 10 12", "Feb Apr Jun Aug Oct Dec", "this", undefined], ["2 Monthly", "Feb Apr Jun Aug Oct Dec", "Feb Apr Jun Aug Oct Dec", "this", undefined],
+    // mismatches: the months are still used and still due, with a warning
+    ["6 Monthly", "12", "Dec", "this", "6 Monthly: 1 month written (expected 2)"],
+    ["6 Monthly", "Dec", "Dec", "this", "6 Monthly: 1 month written (expected 2)"],
+    ["Quarterly", "06 12", "Jun Dec", "this", "Quarterly: 2 months written (expected 4)"],
+    ["Quarterly", "Dec", "Dec", "this", "Quarterly: 1 month written (expected 4)"],
+    ["2 Monthly", "Mar Jun Sep Dec", "Mar Jun Sep Dec", "this", "2 Monthly: 4 months written (expected 6)"],
+    ["Quarterly", "Due Jun Dec", "Jun Dec", "this", "Quarterly: 2 months written (expected 4)"],
+  ];
+  for (const [f, m, shown, state, warn] of cases) {
+    const r = due(w(f, m), 0, "rxClean");
+    assert.deepEqual([r?.due, r?.state, r?.warn], [shown, state, warn], `${f} | ${m}`);
+  }
+  // a note line with no Item works the same
+  assert.deepEqual([due("Yearly window clean\n12\n92.50/service")?.due, due("Yearly window clean\n12\n92.50/service")?.state], ["Dec", "this"]);
+  // Monthly work is unchanged: not on the Due list, months or not
+  for (const m of ["12", "Dec", ""]) assert.equal(due(w("Monthly", m)), undefined, `Monthly | ${m}`);
+  // other numbers and words next to a frequency are not a month
+  for (const x of ["9", "12 units", "x 12", "Level 12", "2 x 12", "Unit 12", "12.00", "1126", "13", "00", "1", "May be required", "Mayfair", "03/12", "12/2026", "122026"])
+    assert.deepEqual([dueInfo(`Yearly pressure wash\n${x}\n189.50/service`)?.text, due(`Yearly pressure wash\n${x}\n189.50/service`)], ["Yearly", undefined], x);
+  // a single month without a non-monthly frequency is not read
+  assert.equal(due("Pressure wash\n12\n189.50/service"), undefined);
+  assert.equal(dueInfo("Bin wash every 2 weeks\nDec")?.months.length, 0);
+  // real line (SOR)
+  assert.equal(due("Yearly scrub cleaning and chemical treatment for the Level 4 balcony floor \n\n515/service\n\nJun")?.due, "Jun");
+  assert.deepEqual(frequencyOf("6 Monthly Carpark wash"), { word: "6 Monthly", count: 2 });
+  assert.equal(frequencyOf("Monthly garden maintenance"), null);
+
+  // Monthly report: same months and warning; extras-only and billed checks unchanged
+  const t = (id: string, desc: string, amt = 0) => ({
+    RepeatingInvoiceID: id, Status: "AUTHORISED", Reference: "S1 [Month Year]", Contact: { Name: id, ContactID: "c" + id },
+    Schedule: { NextScheduledDateString: "2027-01-30" }, LineItems: [{ Description: desc, UnitAmount: amt, Quantity: 1 }],
+  });
+  const part = monthlyPart("SOR", [
+    t("a", "Yearly pressure wash\n12\n189.50/service"), t("b", "Quarterly drains\n06 12\n98.53/service"),
+    t("c", "Yearly window clean\nJan\n92.50/service"), t("d", "Yearly gutter clean\nDec\n300/service", 25),
+  ], [], DEC);
+  assert.deepEqual(part.notBilled.map((d) => [d.id, d.warn]), [["a", undefined], ["b", "Quarterly: 2 months written (expected 4)"]]);
+  assert.deepEqual(part.nextDue.map((d) => d.id), ["c"]);
+});
+
+test("Due list: only lines with a scheduled month, never on HOLD (owner, 15 Dec 2026)", async () => {
+  const { monthlyPart } = await import("../lib/rep-check.ts");
+  const DEC = { y: 2026, m: 12 };
+  const t = (id: string, desc: string, amt = 0) => ({
+    RepeatingInvoiceID: id, Status: "AUTHORISED", Reference: "S1 [Month Year]", Contact: { Name: id, ContactID: "c" + id },
+    Schedule: { NextScheduledDateString: "2027-01-30" }, LineItems: [{ Description: desc, UnitAmount: amt, Quantity: 1 }],
+  });
+  const list = [
+    t("a", "2 monthly"),                                    // no month → out
+    t("b", "2 monthly\nJan Mar May Jul Sep Nov"),          // in (next month)
+    t("c", "Yearly\nDue Dec"),                              // in (this month)
+    t("d", "Quarterly drains\n03 06 09 12\n99/service"),    // in (this month)
+    t("e", "6 Monthly\nSCHEDULE ON HOLD"),                  // out
+    t("f", "Yearly\nDue Dec\nON HOLD"),                    // out, months or not
+    t("g", "Quarterly\n4 visits per annum\n163.20/service"), // no month → out
+    t("h", "6 Monthly windows\nNext due Jan 2027"),         // in (next month)
+    t("i", "Quarterly\nMar Jun Sep Dec\nhold until further notice"), // out
+    t("j", "Yearly key holder check\nDec"),                  // "holder" is not HOLD → in
+  ];
+  assert.deepEqual(dueRows("SOR", list, DEC).map((r) => [r.id, r.state]), [["b", "next"], ["c", "this"], ["d", "this"], ["h", "next"], ["j", "this"]]);
+  // the Monthly report uses the same lines; its billed check is unchanged
+  const part = monthlyPart("SOR", list, [{ Contact: { ContactID: "cd" }, LineItems: [{ Description: "*Quarterly drains | 10/12", UnitAmount: 99, Quantity: 1 }] }], DEC);
+  assert.deepEqual(part.notBilled.map((d) => d.id), ["c", "j"]); // d billed
+  assert.deepEqual(part.nextDue.map((d) => d.id), ["b", "h"]);
+});
+
+test("month-count warning: visits per annum, mixed frequencies, frequency vs visits conflict (owner, 15 Dec 2026)", async () => {
+  const { monthlyPart } = await import("../lib/rep-check.ts");
+  const DEC = { y: 2026, m: 12 };
+  const MIX = "5 visits per annum\nApr to Sep – 3 Monthly\nOct to Mar – 2 Monthly\n(02, 04, 07, 10, 12)";
+  // [description, Due shown, warning]
+  const cases: [string, string, string | undefined][] = [
+    [MIX, "Feb Apr Jul Oct Dec", undefined],                                                        // the owner's example
+    ["Apr to Sep – 3 Monthly\nOct to Mar – 2 Monthly\n(02, 04, 07, 10, 12)", "Feb Apr Jul Oct Dec", undefined], // mixed, no count
+    [MIX.replace("5 visits", "4 visits"), "Feb Apr Jul Oct Dec", "4 visits per annum: 5 months written (expected 4)"],
+    ["Quarterly\n4 visits per annum\n03 06 09 12", "Mar Jun Sep Dec", undefined],
+    ["Quarterly\n4 visits per annum\n06 12", "Jun Dec", "4 visits per annum: 2 months written (expected 4)"],
+    ["6 Monthly windows\n2 visits per annum\nJun Dec", "Jun Dec", undefined],
+    ["2 visits per annum\nJun Dec", "Jun Dec", undefined],
+    // a single frequency that disagrees with the visit count is flagged separately
+    ["Quarterly\n6 visits per annum\n02 04 06 08 10 12", "Feb Apr Jun Aug Oct Dec", "Quarterly but 6 visits per annum — check the frequency (Quarterly = 4 a year)"],
+    ["Yearly\n2 visits per annum\nJun Dec", "Jun Dec", "Yearly but 2 visits per annum — check the frequency (Yearly = 1 a year)"],
+    ["Quarterly\n6 visits per annum\n03 06 09 12", "Mar Jun Sep Dec",
+      "6 visits per annum: 4 months written (expected 6); Quarterly but 6 visits per annum — check the frequency (Quarterly = 4 a year)"],
+    // single frequency, no visit count: as before
+    ["Quarterly\n06 12", "Jun Dec", "Quarterly: 2 months written (expected 4)"],
+    ["Quarterly\n03 06 09 12", "Mar Jun Sep Dec", undefined],
+    ["6 Monthly\nDec", "Dec", "6 Monthly: 1 month written (expected 2)"],
+    ["2 Monthly\nMar Jun Sep Dec", "Mar Jun Sep Dec", "2 Monthly: 4 months written (expected 6)"],
+    ["Yearly\n12", "Dec", undefined],
+    ["Quarterly gardening and 6 monthly windows\n03 06 09 12", "Mar Jun Sep Dec", undefined],   // mixed, no count
+  ];
+  for (const [desc, shown, warn] of cases) {
+    const r = dueRows("SOR", [{ RepeatingInvoiceID: "x", Status: "AUTHORISED", Contact: { Name: "" }, LineItems: [{ Description: desc, UnitAmount: 0 }] }], DEC)[0];
+    assert.deepEqual([r?.due, r?.state, r?.warn], [shown, "this", warn], desc);
+  }
+  // the Due list / HOLD rules are unchanged
+  for (const desc of ["2 monthly", "Yearly\nDue Dec\nON HOLD", MIX + "\nON HOLD"])
+    assert.equal(dueRows("SOR", [{ RepeatingInvoiceID: "x", Status: "AUTHORISED", Contact: { Name: "" }, LineItems: [{ Description: desc, UnitAmount: 0 }] }], DEC).length, 0, desc);
+  // the Monthly report shows the same warning; its billed check is unchanged
+  const tpl = (id: string, desc: string) => ({ RepeatingInvoiceID: id, Status: "AUTHORISED", Reference: "S1 [Month Year]", Contact: { Name: id, ContactID: "c" + id },
+    Schedule: { NextScheduledDateString: "2027-01-30" }, LineItems: [{ Description: desc, UnitAmount: 0, Quantity: 1 }] });
+  const part = monthlyPart("SOR", [tpl("a", "Garden pruning\n" + MIX + "\n120/service"), tpl("b", "Quarterly windows\n6 visits per annum\n02 04 06 08 10 12\n90/service")],
+    [{ Contact: { ContactID: "ca" }, LineItems: [{ Description: "*Garden pruning | 09/12", UnitAmount: 120, Quantity: 1 }] }], DEC);
+  assert.deepEqual(part.notBilled.map((d) => [d.id, d.warn]), [["b", "Quarterly but 6 visits per annum — check the frequency (Quarterly = 4 a year)"]]);
+});
+
+test("schedules are read whatever the line break: \\n, \\r\\n, \\r, \\u2028, \\u2029 (owner, 15 Dec 2026)", async () => {
+  const { monthlyPart, oneBreak } = await import("../lib/rep-check.ts");
+  const DEC = { y: 2026, m: 12 };
+  const BREAKS = ["\n", "\r\n", "\r", "\u2028", "\u2029"];
+  const tpl = (desc: string, item?: string, amt = 0) => [{ RepeatingInvoiceID: "x", Status: "AUTHORISED", Reference: "S44 [Month Year]",
+    Contact: { Name: "SP 61404", ContactID: "c" }, Schedule: { NextScheduledDateString: "2027-01-30" },
+    LineItems: [{ Description: desc, UnitAmount: amt, Quantity: 1, ItemCode: item }] }];
+  // [description, Item, amount, Due shown, state, warning] — written with \n, tested with every break
+  const cases: [string, string | undefined, number, string | null, string, string | undefined][] = [
+    ["Quarterly High-pressure Cleaning of all Bins\n4 visits per annum\n03 06 09 12\n200/service", "rxClean", 200, "Mar Jun Sep Dec", "this", undefined], // SP 61404
+    ["Quarterly Commercial Glass Cleaning (Internal & External)\n4 visits per annum\n03 06 09 12\n270/service", "rxClean", 270, "Mar Jun Sep Dec", "this", undefined],
+    ["Quarterly window clean\n4 visits per annum\n03 06 09 12\n90/service", undefined, 0, "Mar Jun Sep Dec", "this", undefined], // note line
+    ["Yearly carpet steam clean\n12\n300/service", undefined, 0, "Dec", "this", undefined],
+    ["Quarterly drains\nMar Jun Sep Dec\n98/service", "rxClean", 0, "Mar Jun Sep Dec", "this", undefined],
+    ["5 visits per annum\nApr to Sep – 3 Monthly\nOct to Mar – 2 Monthly\n(02, 04, 07, 10, 12)", undefined, 0, "Feb Apr Jul Oct Dec", "this", undefined],
+    ["6 Monthly wash\nDec", undefined, 0, "Dec", "this", "6 Monthly: 1 month written (expected 2)"],
+    ["Quarterly\n03 06 09 12\nON HOLD", undefined, 0, null, "", undefined],   // HOLD: not listed
+    ["2 monthly\n90/service", undefined, 0, null, "", undefined],              // no month: not listed
+  ];
+  for (const br of BREAKS) {
+    for (const [desc, item, amt, shown, state, warn] of cases) {
+      const r = dueRows("SOR", tpl(desc.replace(/\n/g, br), item, amt), DEC)[0];
+      const label = `${JSON.stringify(br)} ${desc.split("\n")[0]}`;
+      if (shown === null) assert.equal(r, undefined, label);
+      else assert.deepEqual([r?.due, r?.state, r?.warn, r?.item], [shown, state, warn, desc.split("\n")[0]], label);
+    }
+    // Monthly report: the same lines; billing check unchanged
+    const part = monthlyPart("SOR", tpl("Quarterly window clean\n4 visits per annum\n03 06 09 12\n90/service".replace(/\n/g, br)), [], DEC);
+    assert.equal(part.notBilled.length, 1, JSON.stringify(br));
+    const billed = monthlyPart("SOR", tpl("Quarterly window clean\n4 visits per annum\n03 06 09 12\n90/service".replace(/\n/g, br)),
+      [{ Contact: { ContactID: "c" }, LineItems: [{ Description: "*Quarterly window clean | 10/12", UnitAmount: 90, Quantity: 1 }] }], DEC);
+    assert.equal(billed.notBilled.length, 0, JSON.stringify(br));
+  }
+  assert.equal(oneBreak("a\r\nb\rc\u2028d\u2029e\nf"), "a\nb\nc\nd\ne\nf");
+});
+
+test("Due list / Monthly report show the schedule as written in Xero; recognition unchanged (owner, 15 Dec 2026)", async () => {
+  const { monthlyPart } = await import("../lib/rep-check.ts");
+  const DEC = { y: 2026, m: 12 };
+  const tpl = (id: string, desc: string, amt = 0) => ({ RepeatingInvoiceID: id, Status: "AUTHORISED", Reference: "S44 [Month Year]",
+    Contact: { Name: id, ContactID: "c" + id }, Schedule: { NextScheduledDateString: "2027-01-30" },
+    LineItems: [{ Description: desc, UnitAmount: amt, Quantity: 1 }] });
+  // [description, shown (dueText), due (months read, unchanged), state]
+  const cases: [string, string, string, string][] = [
+    ["Quarterly High-pressure\nCleaning of all Bins\n4 visits per annum\n03 06 09 12\n200/service", "03 06 09 12", "Mar Jun Sep Dec", "this"], // SP 61404
+    ["Quarterly\n03,06,09,12", "03,06,09,12", "Mar Jun Sep Dec", "this"],
+    ["Quarterly\n02, 05, 08, 11", "02, 05, 08, 11", "Feb May Aug Nov", ""],
+    ["Quarterly\nMar Jun Sep Dec", "Mar Jun Sep Dec", "Mar Jun Sep Dec", "this"],
+    ["Quarterly\nJan/Apr/Jul/Oct", "Jan/Apr/Jul/Oct", "Jan Apr Jul Oct", "next"],
+    ["Yearly\nDue Dec", "Due Dec", "Dec", "this"],
+    ["Quarterly bins wash\nDue Jan, Jul\n120/service", "Due Jan, Jul", "Jan Jul", "next"],
+    ["Quarterly\n(02/05/08/11)", "(02/05/08/11)", "Feb May Aug Nov", ""],
+    ["6 Monthly\n(06, 12)", "(06, 12)", "Jun Dec", "this"],
+    ["Yearly\n12", "12", "Dec", "this"],
+    ["Yearly\nDecember", "December", "Dec", "this"],
+    ["Annual\nNext Due : 02/2027", "Next Due : 02/2027", "Next due Feb 2027", ""],
+    ["6 Monthly\nNext due  Jan 2027", "Next due  Jan 2027", "Next due Jan 2027", "next"],   // spaces kept
+    ["Quarterly\nDue 3 6 9 12", "Due 3 6 9 12", "Mar Jun Sep Dec", "this"],
+  ];
+  for (const [desc, shown, due, state] of cases) {
+    const r = dueRows("SOR", [tpl("x", desc)], DEC)[0];
+    assert.deepEqual([r?.dueText, r?.due, r?.state], [shown, due, state], desc);
+  }
+  // a match over two lines is shown on one line (the "Due Dec" + "Marble…" reading itself is unchanged — separate issue)
+  const two = dueRows("SOR", [tpl("x", "Yearly\nDue Dec\nMarble floor polish")], DEC)[0];
+  assert.deepEqual([two.dueText, two.due], ["Due Dec Marble", "Mar Dec"]);
+  // HOLD, no month and the warnings are unchanged
+  assert.equal(dueRows("SOR", [tpl("x", "Quarterly\n03 06 09 12\nON HOLD"), tpl("y", "2 monthly")], DEC).length, 0);
+  assert.equal(dueRows("SOR", [tpl("x", "Quarterly\n06 12")], DEC)[0].warn, "Quarterly: 2 months written (expected 4)");
+  // the Monthly report carries the same text; its billed check is unchanged
+  const part = monthlyPart("SOR", [tpl("a", "Quarterly drains\n03 06 09 12\n98/service"), tpl("b", "Quarterly windows\nDue Jan, Jul\n90/service")],
+    [{ Contact: { ContactID: "ca" }, LineItems: [{ Description: "*Quarterly drains | 10/12", UnitAmount: 98, Quantity: 1 }] }], DEC);
+  assert.deepEqual(part.notBilled.map((d) => d.id), []);
+  assert.deepEqual(part.nextDue.map((d) => [d.id, d.dueText, d.due]), [["b", "Due Jan, Jul", "Jan Jul"]]);
+  const unbilled = monthlyPart("SOR", [tpl("a", "Quarterly drains\n03 06 09 12\n98/service")], [], DEC);
+  assert.deepEqual(unbilled.notBilled.map((d) => [d.id, d.dueText, d.due]), [["a", "03 06 09 12", "Mar Jun Sep Dec"]]);
+});
+
 test("repeatingEditUrl switches organisation first", () => {
   assert.equal(repeatingEditUrl("!1jrRM", "abc"),
     "https://go.xero.com/organisationlogin/default.aspx?shortcode=!1jrRM&redirecturl=%2FRepeatTransactions%2FEdit.aspx%3FinvoiceID%3Dabc%26type%3DAR");
