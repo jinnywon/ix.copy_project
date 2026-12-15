@@ -38,7 +38,7 @@ def main():
         try:
             with urlopen(base + "/sor/api/health", timeout=.5) as response:
                 health = json.load(response)
-                if health.get("app") == "ix-sor-local" and health.get("revision") == 6:
+                if health.get("app") == "ix-sor-local" and health.get("revision") == 7:
                     print(f"Local ix is running: {base}/compare/", flush=True)
                     if not args.no_browser:
                         webbrowser.open(base + "/compare/")

@@ -1,0 +1,44 @@
+<section id="calculator-view" class="sheet" aria-labelledby="calc-title" hidden>
+  <div class="intro">
+    <div>
+      <h1 id="calc-title">Quote helper</h1>
+      <p class="sub">Enter prices per visit in AUD before GST. This calculation stays in this tab and does not create a quote.</p>
+    </div>
+    <button class="secondary" id="calc-reset" type="button">Clear calculation</button>
+  </div>
+  <div class="calc-layout">
+    <section class="panel calc-items">
+      <div class="list-head"><h2>Services</h2><button type="button" class="edit" id="calc-add">＋ Add service</button></div>
+      <div id="calc-rows"></div>
+      <template id="calc-item">
+        <fieldset class="calc-line">
+          <legend class="sr"></legend>
+          <label>Service<input name="service" maxlength="100" placeholder="Service name (optional)"></label>
+          <label>Frequency<select name="frequency"></select></label>
+          <label>Visits / year<input name="visits" type="number" min="1" max="999" required></label>
+          <label>Price / visit ($)<input name="price" type="text" maxlength="14" inputmode="decimal" placeholder="0.00" required></label>
+          <button class="quiet" type="button">Remove</button>
+          <output></output>
+        </fieldset>
+      </template>
+    </section>
+    <section class="panel calc-summary" aria-label="Calculation">
+      <h2>Estimate</h2>
+      <dl>
+        <div><dt>Monthly average</dt><dd id="calc-month"></dd></div>
+        <div><dt>Year before GST</dt><dd id="calc-year"></dd></div>
+        <div><dt>GST (10%)</dt><dd id="calc-tax"></dd></div>
+        <div class="calc-total"><dt>Year incl. GST</dt><dd id="calc-total"></dd></div>
+      </dl>
+      <small>One-off items count once in the year. The monthly average divides the full amount before GST by 12.</small>
+    </section>
+  </div>
+  <section class="panel calc-copy">
+    <div class="list-head">
+      <h2><label for="calc-words">Quote wording</label></h2>
+      <button class="primary" id="calc-copy" type="button" disabled>Copy text</button>
+    </div>
+    <textarea id="calc-words" readonly rows="5" placeholder="Enter a price to generate the English quote text."></textarea>
+    <p role="status" id="calc-status"></p>
+  </section>
+</section>

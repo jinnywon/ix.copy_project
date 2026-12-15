@@ -1,4 +1,7 @@
-"use strict";
+const byId = name => document.getElementById("terminations-" + name);
+const message = (name, text) => window.message("terminations-" + name, text);
+const query = byId("query");
+query.addEventListener("input", render);
 
 const form = byId("form");
 const dialog = byId("editor");
@@ -10,10 +13,15 @@ let generation = 0;
 let draft = null;
 let saving = false;
 
+function terminationStatus(r) {
+  return r.ended_date ? "End date recorded" : r.requested_date ? "Awaiting end date" : "Dates pending";
+}
+
 function render() {
-  markTeam();
+  const term = searchKey(query.value);
   const team = teamView();
-  const visible = records.filter(r => team === "ALL" || r.team === team);
+  const visible = records.filter(r => (team === "ALL" || r.team === team) &&
+    matchesText(term, [...fields.map(key => r[key]), terminationStatus(r)]));
   byId("list-title").textContent = (team === "ALL" ? "All" : team) + " terminations";
   byId("count").textContent = String(visible.length);
   const fragment = document.createDocumentFragment();
@@ -23,13 +31,14 @@ function render() {
     const site = element("td", r.site, "site");
     if (r.quote_id) {
       const link = element("a", "View linked quote", "source-link");
+      link.dataset.sheetLink = "";
       link.href = "/sor/?record=" + encodeURIComponent(r.quote_id) + "#" + r.team;
       const detail = element("small");
       detail.append(link);
       site.append(detail);
     }
     const badge = element("td");
-    const status = r.ended_date ? "End date recorded" : r.requested_date ? "Awaiting end date" : "Dates pending";
+    const status = terminationStatus(r);
     badge.append(element("span", status, "pill " + (r.ended_date ? "approved" : "registered")));
     const actions = element("td");
     const edit = element("button", "Edit", "edit");
@@ -45,8 +54,8 @@ function render() {
   byId("table-area").hidden = visible.length === 0;
   byId("empty").hidden = visible.length > 0;
   if (loaded) {
-    byId("empty-title").textContent = "No terminations yet";
-    byId("empty-text").textContent = "Choose New termination to enter the site and service.";
+    byId("empty-title").textContent = term ? "No matching terminations" : "No terminations yet";
+    byId("empty-text").textContent = term ? "Change or clear the search." : "Choose New termination to enter the site and service.";
   }
 }
 
@@ -134,22 +143,23 @@ byId("close").addEventListener("click", closeEditor);
 byId("cancel").addEventListener("click", closeEditor);
 dialog.addEventListener("cancel", e => { if (saving) e.preventDefault(); });
 dialog.addEventListener("close", refresh);
-window.addEventListener("hashchange", render);
 
-async function start() {
+window.addEventListener("sorchange", async ({detail}) => {
+  if (detail.sheet !== "terminations") return;
+  const url = location.href;
   render();
   await refresh();
+  if (url !== location.href) return;
   const quoteId = new URLSearchParams(location.search).get("quote");
   if (!quoteId || !loaded || dialog.open) return;
   try {
-    const quotes = await api("/api/quotes");
-    const quote = quotes.find(q => q.id === quoteId);
-    if (!quote) throw new Error("The linked quote could not be found.");
+    const quote = await api("/api/quotes/" + encodeURIComponent(quoteId));
+    if (url !== location.href) return;
+    if (quote.id !== quoteId) throw new Error("The linked quote could not be found.");
     history.replaceState(null, "", "/sor/terminations#" + quote.team);
     render();
     if (!dialog.open) openEditor(null, quote);
   } catch (err) {
     message("error", err.message);
   }
-}
-start();
+});

@@ -18,7 +18,7 @@ from uuid import UUID
 
 ROOT = Path(__file__).resolve().parent
 APP_ID = "ix-sor-local"
-REVISION = 6
+REVISION = 7
 TEAMS = ("S1", "S2", "S3", "S4", "S5")
 OPTIONAL_QUOTE_FIELDS = {
     "strata_company": 250, "strata_manager": 120, "strata_email": 254,
@@ -39,11 +39,13 @@ TERMINATION_FIELDS = {
 REFUND_FIELDS = {"team": 2, "site": 300, "refund_date": 10, "note": 2000}
 FIELDS_BY_TABLE = {"quotes": TEXT_FIELDS, "terminations": TERMINATION_FIELDS, "refunds": REFUND_FIELDS}
 COLLECTIONS = {"/api/" + table: table for table in FIELDS_BY_TABLE}
+VIEWS = {"/", "/terminations", "/refunds", "/review", "/dashboard", "/calculator"}
 ASSETS = {
-    "/": ("index.html", "text/html"),
+    "/reports.js": ("reports.js", "text/javascript"),
+    "/calculator.js": ("calculator.js", "text/javascript"),
+    "/pricing.js": ("pricing.js", "text/javascript"),
+    "/metrics.js": ("metrics.js", "text/javascript"),
     "/mail-review.js": ("mail-review.js", "text/javascript"),
-    "/terminations": ("terminations.html", "text/html"),
-    "/refunds": ("refunds.html", "text/html"),
     "/refunds.js": ("refunds.js", "text/javascript"),
     "/common.js": ("common.js", "text/javascript"),
     "/kakao-draft.js": ("kakao-draft.js", "text/javascript"),
@@ -252,6 +254,29 @@ class Handler(BaseHTTPRequestHandler):
 
     def do_GET(self):
         path = self.register_path()
+        if path in VIEWS:
+            # Serve one document so switching sheets keeps the surrounding ix tab and open inputs.
+            page = (ROOT / "index.html").read_bytes()
+            for panel in ("terminations", "refunds", "reports", "calculator"):
+                marker = f"<!-- {panel} -->".encode()
+                page = page.replace(marker, (ROOT / f"{panel}.html").read_bytes())
+            return self.respond(200, page, "text/html")
+        if path == "/api/review":
+            # Read a single snapshot, without sending site, contact or mail details to reports.
+            try:
+                with closing(connect(self.server.db_path)) as db, db:
+                    db.execute("BEGIN")
+                    result = {
+                        "quotes": [record(r) for r in db.execute(
+                            "SELECT team, number, manager, kind, received_date, sent_date, approved, approved_date FROM quotes")],
+                        "terminations": [dict(r) for r in db.execute(
+                            "SELECT team, requested_date, ended_date FROM terminations")],
+                        "refunds": [dict(r) for r in db.execute(
+                            "SELECT team, refund_date FROM refunds")],
+                    }
+                return self.respond(200, result)
+            except sqlite3.Error:
+                return self.respond(503, {"error": "Review could not be loaded. Try again."})
         if path in ASSETS:
             name, mime = ASSETS[path]
             if not (ROOT / name).is_file():

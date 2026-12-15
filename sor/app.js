@@ -20,20 +20,15 @@ let previousDraft = null;
 const pageSize = 100;
 let currentPage = 1;
 
-function searchKey(text) {
-  const value = text.normalize("NFKC").toLowerCase().trim();
-  return value.replace(/[\s#‐‑‒–—−-]+/g, "") || value;
-}
-
 function quoteStatus(q) {
   return q.approved ? "Approved" : q.sent_date ? "Sent" : "Registered";
 }
 
 function render() {
   const team = teamView();
-  markTeam();
   const { query, status, from, to } = filters.elements;
   const term = searchKey(query.value);
+  const numberOnly = query.value.trim().match(/^quote\s*#\s*(.+)$/i);
   const filtering = Boolean(term || status.value || from.value || to.value);
   const invalidRange = Boolean(from.value && to.value && from.value > to.value);
   message("range-error", invalidRange ? "The end date must be on or after the start date." : "");
@@ -45,7 +40,8 @@ function render() {
       if (!q.received_date || (from.value && q.received_date < from.value) ||
           (to.value && q.received_date > to.value)) return false;
     }
-    return !term || [q.site, q.number, q.request_number].some(value => value && searchKey(value).includes(term));
+    if (numberOnly) return searchKey(q.number) === searchKey(numberOnly[1]);
+    return !term || matchesText(term, fields.map(key => q[key]).concat(quoteStatus(q), q.manager || "Unassigned"));
   });
   byId("list-title").textContent = (team === "ALL" ? "All" : team) + " quotes";
   byId("count").textContent = String(visible.length);
@@ -71,6 +67,8 @@ function render() {
         site.append(element("br"), a);
       }
     }
+    const details = [q.strata_company, q.strata_manager, q.kind].filter(Boolean);
+    if (details.length) site.append(element("small", details.join(" · ")));
     if (q.description) site.append(element("small", q.description));
     const label = quoteStatus(q);
     const badge = element("td");
@@ -81,6 +79,7 @@ function render() {
     edit.setAttribute("aria-label", "Edit quote for " + q.site);
     edit.addEventListener("click", () => openEditor(q));
     const terminate = element("a", "New termination", "edit record-link");
+    terminate.dataset.sheetLink = "";
     terminate.href = "/sor/terminations?quote=" + encodeURIComponent(q.id) + "#" + q.team;
     terminate.setAttribute("aria-label", "New termination for " + q.site);
     actions.append(edit, terminate);
@@ -294,7 +293,6 @@ function resetPage() {
   render();
 }
 
-window.addEventListener("hashchange", resetPage);
 filters.addEventListener("input", resetPage);
 filters.addEventListener("submit", event => event.preventDefault());
 byId("clear-filters").addEventListener("click", () => {
@@ -330,7 +328,7 @@ byId("chat-form").addEventListener("submit", event => {
 const fileInput = byId("quote-file");
 const fileStatus = byId("file-status");
 fileInput.addEventListener("change", () => { fileStatus.textContent = ""; });
-window.addEventListener("hashchange", () => { fileRead++; });
+window.addEventListener("sorchange", () => { fileRead++; });
 byId("file-form").addEventListener("submit", async event => {
   event.preventDefault();
   const file = fileInput.files[0];
@@ -455,10 +453,20 @@ async function saveQuote(separate) {
     showMatchReview();
   }
 }
-render();
-refresh().then(() => {
-  const id = new URLSearchParams(location.search).get("record");
-  if (!id || !loaded) return;
+window.addEventListener("sorchange", async ({ detail }) => {
+  if (detail.sheet !== "quotes") return;
+  const params = new URLSearchParams(location.search);
+  if (params.has("number")) {
+    filters.reset();
+    filters.elements.query.value = "Quote #" + params.get("number");
+    history.replaceState(null, "", "/sor/" + location.hash);
+    filters.elements.query.focus();
+  }
+  resetPage();
+  const id = params.get("record");
+  const url = location.href;
+  await refresh();
+  if (!id || url !== location.href || !loaded || editor.open) return;
   const q = quotes.find(row => row.id === id);
   history.replaceState(null, "", "/sor/" + location.hash);
   if (q) openEditor(q);

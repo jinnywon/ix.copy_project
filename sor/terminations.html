@@ -1,63 +1,39 @@
-<!doctype html>
-<html lang="en-AU">
-<head>
-  <meta charset="utf-8">
-  <meta name="viewport" content="width=device-width, initial-scale=1">
-  <title>SOR · Terminations</title>
-  <link rel="icon" href="data:,">
-  <link rel="stylesheet" href="/sor/app.css">
-  <script src="/sor/common.js" defer></script>
-  <script src="/sor/terminations.js" defer></script>
-</head>
-<body>
-  <header class="top">
-    <div class="wrap bar">
-      <div class="brand"><strong>SOR Quote/Termi</strong></div>
-      <span class="local"><b></b>Local preview</span>
-    </div>
-  </header>
-  <main class="wrap">
-    <div class="scope">
-      <nav class="departments" aria-label="Department"><strong aria-current="true">SOR</strong><button type="button" disabled>TCCS</button><button type="button" disabled>TPM</button><button type="button" disabled>TF</button><small>Other departments coming soon</small></nav>
-      <nav id="team-nav" aria-label="Team"></nav>
-    </div>
-    <nav class="sections" aria-label="Registers"><a href="/sor/">Quotes</a><a href="/sor/terminations" aria-current="page">Terminations</a><a href="/sor/refunds">Refunds</a></nav>
+<section id="terminations-view" class="sheet" aria-label="Terminations" hidden>
     <div class="intro">
       <div><h1>Terminations</h1>
         <p class="sub">Track when a termination was requested and when the service ended.</p></div>
-      <button class="primary" id="new" type="button"><span aria-hidden="true">＋</span> New termination</button>
+      <button class="primary" id="terminations-new" type="button"><span aria-hidden="true">＋</span> New termination</button>
     </div>
-    <section class="panel" aria-labelledby="list-title">
-      <div class="list-head"><div><h2 id="list-title">Terminations</h2><span class="count" id="count">0</span></div>
-        <button id="reload" class="quiet" type="button">Refresh</button></div>
-      <p id="error" role="alert" class="error" hidden></p>
-      <div id="table-area" class="table-area" hidden>
-        <table><thead><tr><th scope="col">Team</th><th scope="col">Site</th><th scope="col">Service ending</th><th scope="col">Date requested</th><th scope="col">Actual end date</th><th scope="col">Status</th><th scope="col"><span class="sr">Edit</span></th></tr></thead><tbody id="list"></tbody></table>
+    <section class="panel" aria-labelledby="terminations-list-title">
+      <div class="list-head"><div><h2 id="terminations-list-title">Terminations</h2><span class="count" id="terminations-count">0</span></div>
+        <button id="terminations-reload" class="quiet" type="button">Refresh</button></div>
+      <label class="find-register">Search terminations <kbd>Ctrl + F</kbd><input id="terminations-query" data-find type="search" placeholder="Site, service, date or notes"></label>
+      <p id="terminations-error" role="alert" class="error" hidden></p>
+      <div id="terminations-table-area" class="table-area" hidden>
+        <table><thead><tr><th scope="col">Team</th><th scope="col">Site</th><th scope="col">Service ending</th><th scope="col">Date requested</th><th scope="col">Actual end date</th><th scope="col">Status</th><th scope="col"><span class="sr">Edit</span></th></tr></thead><tbody id="terminations-list"></tbody></table>
       </div>
-      <div class="empty" id="empty"><span class="empty-icon" aria-hidden="true">≡</span><h3 id="empty-title">Loading records…</h3><p id="empty-text"></p></div>
+      <div class="empty" id="terminations-empty"><span class="empty-icon" aria-hidden="true">≡</span><h3 id="terminations-empty-title">Loading records…</h3><p id="terminations-empty-text"></p></div>
     </section>
     <footer><span>SOR · Termination register</span><span>Saved on this computer</span></footer>
-    <div class="sr" id="notice" role="status"></div>
-  </main>
-  <dialog id="editor" aria-labelledby="edit-title">
-    <form id="form">
-      <div class="dialog-title"><div><h2 id="edit-title">New termination</h2></div><button type="button" class="close" id="close" aria-label="Close">×</button></div>
+    <div class="sr" id="terminations-notice" role="status"></div>
+  <dialog id="terminations-editor" aria-labelledby="terminations-edit-title">
+    <form id="terminations-form">
+      <div class="dialog-title"><div><h2 id="terminations-edit-title">New termination</h2></div><button type="button" class="close" id="terminations-close" aria-label="Close">×</button></div>
       <div class="form-body">
-        <p class="linked-info" id="linked-info" hidden>The team and site come from the linked quote. Check which service is ending.</p>
-        <div class="section-name"><h3>Termination details</h3><button type="button" class="quiet" id="sample">Use example</button></div>
+        <p class="linked-info" id="terminations-linked-info" hidden>The team and site come from the linked quote. Check which service is ending.</p>
+        <div class="section-name"><h3>Termination details</h3><button type="button" class="quiet" id="terminations-sample">Use example</button></div>
         <div class="grid">
           <label>Team <span class="required">*</span><select name="team" required><option value="">Select team</option><option>S1</option><option>S2</option><option>S3</option><option>S4</option><option>S5</option></select></label>
-          <label>Service ending <span class="required">*</span><input name="service" list="services" maxlength="150" required placeholder="e.g. Gardening"></label>
+          <label>Service ending <span class="required">*</span><input name="service" list="terminations-services" maxlength="150" required placeholder="e.g. Gardening"></label>
           <label class="wide">SP number / site address <span class="required">*</span><input name="site" maxlength="300" required placeholder="SP number or site address"></label>
           <label>Date requested<input type="date" name="requested_date"></label>
           <label>Actual end date<input type="date" name="ended_date"></label>
           <label class="wide">Reason / notes<textarea name="note" maxlength="2000" rows="3" placeholder="Optional"></textarea></label>
         </div>
-        <p id="form-error" class="error" role="alert" hidden></p>
+        <p id="terminations-form-error" class="error" role="alert" hidden></p>
       </div>
-      <div class="actions"><button id="cancel" type="button" class="secondary">Cancel</button><button id="save" type="submit" class="primary">Save</button></div>
+      <div class="actions"><button id="terminations-cancel" type="button" class="secondary">Cancel</button><button id="terminations-save" type="submit" class="primary">Save</button></div>
     </form>
   </dialog>
-  <datalist id="services"><option value="Gardening"></option><option value="Cleaning"></option></datalist>
-</body>
-</html>
+  <datalist id="terminations-services"><option value="Gardening"></option><option value="Cleaning"></option></datalist>
+</section>

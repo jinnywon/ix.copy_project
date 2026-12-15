@@ -4,7 +4,7 @@
   "private": true,
   "scripts": {
     "start": "python3 app.py",
-    "test": "node --test quote-draft.test.cjs"
+    "test": "node --test quote-draft.test.cjs sheets.test.js"
   },
   "dependencies": {
     "@tesseract.js-data/eng": "1.0.0",

@@ -10,6 +10,10 @@
   <script src="/sor/kakao-draft.js" defer></script>
   <script src="/sor/app.js" defer></script>
   <script src="/sor/mail-review.js" defer></script>
+  <script type="module" src="/sor/terminations.js"></script>
+  <script type="module" src="/sor/refunds.js"></script>
+  <script type="module" src="/sor/reports.js"></script>
+  <script type="module" src="/sor/calculator.js"></script>
 </head>
 <body>
   <header class="top">
@@ -23,7 +27,8 @@
       <nav class="departments" aria-label="Department"><strong aria-current="true">SOR</strong><button type="button" disabled>TCCS</button><button type="button" disabled>TPM</button><button type="button" disabled>TF</button><small>Other departments coming soon</small></nav>
       <nav id="team-nav" aria-label="Team"></nav>
     </div>
-    <nav class="sections" aria-label="Registers"><a href="/sor/" aria-current="page">Quotes</a><a href="/sor/terminations">Terminations</a><a href="/sor/refunds">Refunds</a></nav>
+    <nav class="sections" aria-label="Registers"></nav>
+    <section id="quotes-view" class="sheet" aria-label="Quotes" hidden>
     <div class="intro">
       <div><h1>Quotes</h1>
         <p class="sub">Track quote requests, sent dates and customer approvals.</p></div>
@@ -56,7 +61,7 @@
       <div class="list-head"><div><h2 id="list-title">Quotes</h2><span class="count" id="count" aria-live="polite" aria-atomic="true">0</span></div>
         <button id="reload" class="quiet" type="button">Refresh</button></div>
       <form id="quote-filters" role="search" aria-label="Filter quotes">
-        <label>Search quotes<input type="search" name="query" placeholder="Site, quote or request number"></label>
+        <label>Search quotes <kbd>Ctrl + F</kbd><input type="search" data-find name="query" placeholder="Site, number, manager, service or date"></label>
         <label><span id="quote-status-label">Status</span><select name="status" aria-labelledby="quote-status-label"><option value="">All statuses</option><option>Registered</option><option>Sent</option><option>Approved</option></select></label>
         <label>Received from<input type="date" name="from"></label>
         <label>Received to<input type="date" name="to" aria-describedby="range-error"></label>
@@ -76,7 +81,6 @@
     </section>
     <footer><span>SOR · Quote register</span><span>Saved on this computer</span></footer>
     <div class="sr" id="notice" role="status" aria-live="polite"></div>
-  </main>
   <dialog id="editor" aria-labelledby="edit-title">
     <form id="form">
       <div class="dialog-title"><div><h2 id="edit-title">New quote</h2></div><button type="button" class="close" id="close" aria-label="Close">×</button></div>
@@ -131,5 +135,11 @@
   <datalist id="managers"><option value="Demo manager A"><option value="Demo manager B"></datalist>
   <datalist id="kinds"><option value="Regular"><option value="Reg One off"><option value="Non-Reg One off"></datalist>
   <datalist id="services"><option value="Cleaning"><option value="Gardening"><option value="Cleaning + Gardening"></datalist>
+    </section>
+    <!-- terminations -->
+    <!-- refunds -->
+    <!-- reports -->
+    <!-- calculator -->
+  </main>
 </body>
 </html>

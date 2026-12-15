@@ -84,9 +84,14 @@ async function loadMail(refreshQuotes = true) {
   if (refreshQuotes) await refresh();
 }
 
-window.addEventListener("hashchange",()=>{clearMailSelection();renderMail();});
+window.addEventListener("sorchange", ({detail}) => {
+  clearMailSelection();
+  if (detail.sheet === "quotes") {
+    renderMail();
+    loadMail(false);
+  }
+});
 byId("reload").addEventListener("click",()=>loadMail());
 byId("editor").addEventListener("close",clearMailSelection);
 // app.js already loads the quotes and opens any linked termination's quote.
-loadMail(false);
-setInterval(loadMail,30000);
+setInterval(() => { if (currentSheet() === "quotes") loadMail(); }, 30000);

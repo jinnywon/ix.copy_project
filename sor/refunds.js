@@ -1,4 +1,7 @@
-"use strict";
+const byId = name => document.getElementById("refunds-" + name);
+const message = (name, text) => window.message("refunds-" + name, text);
+const query = byId("query");
+query.addEventListener("input", render);
 
 const editor = byId("editor");
 const form = byId("form");
@@ -8,6 +11,7 @@ let refunds = [];
 let editing;
 let saving = false;
 let readVersion = 0;
+let loaded = false;
 
 function readCents(text) {
   const trimmed = text.trim();
@@ -20,9 +24,11 @@ function readCents(text) {
 }
 
 function render() {
-  markTeam();
+  const term = searchKey(query.value.replace(/[$,]/g, ""));
   const team = teamView();
-  const visible = refunds.filter(row => team === "ALL" || row.team === team);
+  const visible = refunds.filter(row => (team === "ALL" || row.team === team) &&
+    matchesText(term, [row.team, row.site, row.note, row.refund_date,
+      row.amount_cents === null ? "Not entered" : (row.amount_cents / 100).toFixed(2)]));
   byId("list-title").textContent = (team === "ALL" ? "All" : team) + " refunds";
   byId("count").textContent = String(visible.length);
   const fragment = document.createDocumentFragment();
@@ -43,6 +49,10 @@ function render() {
   byId("list").replaceChildren(fragment);
   byId("table-area").hidden = !visible.length;
   byId("empty").hidden = Boolean(visible.length);
+  if (loaded) {
+    byId("empty-title").textContent = term ? "No matching refunds" : "No refunds yet";
+    byId("empty-text").textContent = term ? "Change or clear the search." : "Choose New refund to enter the site and amount.";
+  }
 }
 
 async function refresh() {
@@ -51,7 +61,7 @@ async function refresh() {
     const data = await api("/api/refunds");
     if (version !== readVersion) return;
     refunds = data;
-    byId("empty-title").textContent = "No refunds yet";
+    loaded = true;
     message("error", "");
     render();
   } catch (err) {
@@ -122,6 +132,8 @@ byId("sample").addEventListener("click", () => {
 });
 editor.addEventListener("cancel", event => { if (saving) event.preventDefault(); });
 editor.addEventListener("close", refresh);
-window.addEventListener("hashchange", render);
-render();
-refresh();
+window.addEventListener("sorchange", ({detail}) => {
+  if (detail.sheet !== "refunds") return;
+  render();
+  refresh();
+});
