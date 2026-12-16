@@ -5,6 +5,7 @@ import { keepTokensAlive } from "./xero-client";
 import { registerFlaggedSummary } from "./flagged-summary";
 import { registerBarKey } from "./bar-key";
 import { setupAuth } from "./auth";
+import { sorIdentity } from "./sor-access";
 import { serveStatic } from "./static";
 import { createServer } from "http";
 
@@ -201,8 +202,9 @@ app.use((req, res, next) => {
 
   // ── STEP 2: 초기화 (auth → routes → static) ─────────────────────────────
   await setupAuth(app);
-  if (sorPreview) {
+  if (sorPreview || process.env.IX_SOR_ENABLED === "1") {
     app.get(/^\/sor$/, (req, res) => res.redirect(308, req.originalUrl.replace("/sor", "/sor/")));
+    app.use("/sor", sorIdentity(process.env));
     app.use(createProxyMiddleware({
       target: `http://127.0.0.1:${process.env.SOR_LOCAL_PORT || "8766"}`,
       pathFilter: path => path.startsWith("/sor/"),

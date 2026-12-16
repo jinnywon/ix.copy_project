@@ -29,18 +29,53 @@ def get(url, token):
         return json.load(res)
 
 
+MAX_ATTACHMENT_BYTES = 15 * 1024**2
+MAX_FILES = 8
+MAX_MESSAGE_BYTES = 40 * 1024**2
+
+
+def read_attachment(encoded):
+    if not isinstance(encoded, str) or len(encoded) > MAX_ATTACHMENT_BYTES * 4 // 3 + 4:
+        raise ValueError("Invalid attachment")
+    raw = base64.b64decode(encoded, validate=True)
+    if not raw or len(raw) > MAX_ATTACHMENT_BYTES:
+        raise ValueError("Invalid attachment size")
+    # No mailbox credentials or Graph URLs go to the document parser.
+    env = {k: v for k, v in os.environ.items() if k.upper() in
+           {"PATH", "SYSTEMROOT", "WINDIR", "TEMP", "TMP", "TMPDIR", "LANG", "HOME", "USERPROFILE"}}
+    result = subprocess.run(["node", str(ROOT / "read-mail-pdf.mjs")], input=raw,
+                            capture_output=True, timeout=90, check=True, env=env)
+    pages = json.loads(result.stdout)
+    if not isinstance(pages, list) or not pages or not all(
+            isinstance(p, dict) and isinstance(p.get("text"), str) for p in pages):
+        raise ValueError("Invalid document output")
+    return pages
+
+
 def attachment_text(base, token):
-    texts, errors = [], []
+    documents, errors = [], []
+    count = total = 0
     url = base + "/attachments?$select=id,name,isInline,size,contentType"
     while url:
         page = get(url, token)
         for item in page.get("value", []):
             if item.get("isInline"):
                 continue
-            name = item.get("name") or "Attachment"
-            if not name.lower().endswith(".pdf") or item.get("size",0)>15*1024**2:
-                errors.append("첨부 확인 필요 · "+name)
+            name = (item.get("name") or "Attachment")[:200]
+            mime = (item.get("contentType") or "").split(";")[0].lower()
+            size = item.get("size") or 0
+            if not (name.lower().endswith((".pdf", ".png", ".jpg", ".jpeg")) or
+                    mime in {"application/pdf", "image/png", "image/jpeg"}):
+                errors.append("첨부 확인 필요 · " + name)
                 continue
+            if size > MAX_ATTACHMENT_BYTES:
+                errors.append("15 MB 초과 · " + name)
+                continue
+            count += 1
+            total += size
+            if count > MAX_FILES or total > MAX_MESSAGE_BYTES:
+                errors.append("첨부파일 수 또는 총 용량 초과 · 나머지 첨부 확인 필요")
+                return documents, errors
             try:
                 data = get(base+"/attachments/"+quote(item["id"],safe=""), token)
             except HTTPError as err:
@@ -49,13 +84,14 @@ def attachment_text(base, token):
                 errors.append("첨부를 열 수 없습니다 · "+name)
                 continue
             try:
-                result = subprocess.run(["node",str(ROOT/"read-mail-pdf.mjs")],
-                    input=base64.b64decode(data["contentBytes"],validate=True), capture_output=True,timeout=40,check=True)
-                texts.append(result.stdout.decode())
-            except (KeyError,ValueError,OSError,subprocess.SubprocessError):
-                errors.append("PDF를 판독하지 못했습니다 · "+name)
+                pages = read_attachment(data["contentBytes"])
+                documents.append({"name": name, "pages": pages})
+                if any(not p["text"].strip() for p in pages):
+                    errors.append("읽지 못한 페이지 확인 필요 · " + name)
+            except (KeyError, ValueError, OSError, subprocess.SubprocessError):
+                errors.append("첨부 판독 실패 · " + name)
         url = page.get("@odata.nextLink")
-    return texts, errors
+    return documents, errors
 
 
 def sync(db, mailbox, team, token, started):
@@ -75,14 +111,25 @@ def sync(db, mailbox, team, token, started):
                     db.execute("UPDATE mail_sync SET cursor=initial_cursor WHERE mailbox=?",(mailbox,))
             raise
         for mail in page["value"]:
-            if "@removed" in mail or not mail.get("receivedDateTime"):
+            if "@removed" in mail:
                 continue
             if db.execute("SELECT 1 FROM mail_items WHERE team=? AND message_id=?",(team,mail["id"])).fetchone():
                 continue
             files, issues = [], []
+            message_url = BASE+"/users/"+quote(mailbox,safe="")+"/messages/"+quote(mail["id"],safe="")
+            if not mail.get("subject") and not mail.get("body") and not mail.get("hasAttachments"):
+                # A sparse delta must be read before its checkpoint can be acknowledged.
+                try:
+                    mail = {**mail, **get(message_url, token)}
+                except HTTPError as err:
+                    if err.code not in (403, 404):
+                        raise
+                    issues.append("메일 본문을 읽지 못했습니다.")
             if mail.get("hasAttachments"):
                 try:
-                    files,issues = attachment_text(BASE+"/users/"+quote(mailbox,safe="")+"/messages/"+quote(mail["id"],safe=""),token)
+                    files, issues = attachment_text(message_url, token)
+                    if not files and not issues:
+                        issues.append("메일 첨부 목록에 읽을 수 있는 파일이 없습니다.")
                 except HTTPError as err:
                     if err.code not in (403,404):
                         raise
@@ -91,6 +138,8 @@ def sync(db, mailbox, team, token, started):
                 db.execute("BEGIN IMMEDIATE")
                 ingest(db,team,mail,files,issues,mailbox.partition("@")[2])
         cursor = page.get("@odata.nextLink") or page["@odata.deltaLink"]
+        if not cursor or cursor == url and page.get("@odata.nextLink"):
+            raise ValueError("Invalid mailbox checkpoint")
         with db:
             db.execute("UPDATE mail_sync SET cursor=?,checked=?,error=NULL WHERE mailbox=?",(cursor,now(),mailbox))
         url = page.get("@odata.nextLink")

@@ -30,6 +30,8 @@ def main():
     parser.add_argument("--port", type=int, default=8770, help="ix port; the next two ports are used internally")
     parser.add_argument("--database", type=Path)
     parser.add_argument("--no-browser", action="store_true")
+    parser.add_argument("--preview-as", choices=("S1", "S2", "S3", "S4", "S5", "viewer", "admin"),
+                        default="S5", help="Fixed simulated account for this local ix process")
     args = parser.parse_args()
     if not 1 <= args.port <= 65533:
         parser.error("Choose a port between 1 and 65533.")
@@ -38,7 +40,8 @@ def main():
         try:
             with urlopen(base + "/sor/api/health", timeout=.5) as response:
                 health = json.load(response)
-                if health.get("app") == "ix-sor-local" and health.get("revision") == 7:
+                if (health.get("app") == "ix-sor-local" and health.get("revision") == 8
+                        and health.get("profile") == args.preview_as):
                     print(f"Local ix is running: {base}/compare/", flush=True)
                     if not args.no_browser:
                         webbrowser.open(base + "/compare/")
@@ -53,7 +56,8 @@ def main():
                 parser.exit(1, f"Port {port} is in use. Close the local ix window or use --port.\n")
 
     sor_port = str(args.port + 2)
-    sor = [sys.executable, "-u", "app.py", "--port", sor_port, "--frontend-port", str(args.port)]
+    sor = [sys.executable, "-u", "app.py", "--port", sor_port, "--frontend-port", str(args.port),
+           "--preview-as", args.preview_as]
     if args.database:
         sor.extend(["--database", str(args.database.resolve())])
     compare = [sys.executable, "-m", "streamlit", "run", "app.py", "--server.address", HOST,

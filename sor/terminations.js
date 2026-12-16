@@ -41,9 +41,9 @@ function render() {
     const status = terminationStatus(r);
     badge.append(element("span", status, "pill " + (r.ended_date ? "approved" : "registered")));
     const actions = element("td");
-    const edit = element("button", "Edit", "edit");
+    const edit = element("button", canEditTeam(r.team) ? "Edit" : "View", "edit");
     edit.type = "button";
-    edit.setAttribute("aria-label", "Edit termination for " + r.site);
+    edit.setAttribute("aria-label", edit.textContent + " termination for " + r.site);
     edit.addEventListener("click", () => openEditor(r));
     actions.append(edit);
     row.append(element("td", r.team), site, element("td", r.service),
@@ -55,7 +55,8 @@ function render() {
   byId("empty").hidden = visible.length > 0;
   if (loaded) {
     byId("empty-title").textContent = term ? "No matching terminations" : "No terminations yet";
-    byId("empty-text").textContent = term ? "Change or clear the search." : "Choose New termination to enter the site and service.";
+    byId("empty-text").textContent = term ? "Change or clear the search." :
+      canEditTeam(team) ? "Choose New termination to enter the site and service." : "This team has no terminations to display.";
   }
 }
 
@@ -76,6 +77,10 @@ async function refresh() {
 }
 
 function openEditor(record = null, quote = null) {
+  if (!record && !canEditTeam(quote?.team || teamView())) {
+    message("error", "This team is view only.");
+    return;
+  }
   form.reset();
   message("form-error", "");
   draft = {
@@ -86,14 +91,18 @@ function openEditor(record = null, quote = null) {
   if (record) {
     for (const name of fields) field(name).value = record[name];
   } else {
-    field("team").value = quote ? quote.team : teamView() === "ALL" ? "" : teamView();
+    field("team").value = quote ? quote.team : newTeam();
     field("site").value = quote ? quote.site : "";
   }
-  field("team").disabled = Boolean(draft.quote_id);
-  field("site").readOnly = Boolean(draft.quote_id);
+  draft.readOnly = Boolean(record && !canEditTeam(record.team));
+  setEditorAccess(form, draft.readOnly);
+  if (draft.quote_id) {
+    field("team").disabled = true;
+    field("site").readOnly = true;
+  }
   byId("linked-info").hidden = !draft.quote_id;
   byId("sample").hidden = Boolean(record);
-  byId("edit-title").textContent = record ? "Edit termination" : "New termination";
+  byId("edit-title").textContent = draft.readOnly ? "View termination" : record ? "Edit termination" : "New termination";
   byId("save").textContent = record ? "Save changes" : "Save";
   dialog.showModal();
   field(record ? "ended_date" : "service").focus();
@@ -105,7 +114,7 @@ function closeEditor() {
 
 form.addEventListener("submit", async (event) => {
   event.preventDefault();
-  if (saving) return;
+  if (saving || draft.readOnly) return;
   const payload = { id: draft.id, quote_id: draft.quote_id };
   for (const name of fields) payload[name] = field(name).value.trim();
   if (!payload.site || !payload.service) {

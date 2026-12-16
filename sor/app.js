@@ -74,15 +74,17 @@ function render() {
     const badge = element("td");
     badge.append(element("span", label, "pill " + label.toLowerCase()));
     const actions = element("td");
-    const edit = element("button", "Edit", "edit");
+    const writable = canEditTeam(q.team);
+    const edit = element("button", writable ? "Edit" : "View", "edit");
     edit.type = "button";
-    edit.setAttribute("aria-label", "Edit quote for " + q.site);
+    edit.setAttribute("aria-label", edit.textContent + " quote for " + q.site);
     edit.addEventListener("click", () => openEditor(q));
     const terminate = element("a", "New termination", "edit record-link");
     terminate.dataset.sheetLink = "";
     terminate.href = "/sor/terminations?quote=" + encodeURIComponent(q.id) + "#" + q.team;
     terminate.setAttribute("aria-label", "New termination for " + q.site);
-    actions.append(edit, terminate);
+    actions.append(edit);
+    if (writable) actions.append(terminate);
     row.append(element("td", q.team), site, element("td", q.service || "—"),
       element("td", q.manager || "Unassigned"), element("td", q.received_date || "—"), element("td", q.sent_date || "—"),
       element("td", q.approved_date || "—"), badge, actions);
@@ -93,7 +95,8 @@ function render() {
   byId("empty").hidden = visible.length > 0 || invalidRange;
   if (loaded) {
     byId("empty-title").textContent = filtering ? "No matching quotes" : "No quotes yet";
-    byId("empty-text").textContent = filtering ? "Change or clear the filters to see more quotes." : "Choose New quote to enter the first request.";
+    byId("empty-text").textContent = filtering ? "Change or clear the filters to see more quotes." :
+      canEditTeam(team) ? "Choose New quote to enter the first request." : "This team has no quotes to display.";
   }
 }
 
@@ -131,7 +134,7 @@ function showMatchReview() {
   const matches = review?.matches || [];
   const checking = isDraft && !review;
   byId("match-panel").hidden = !checking && !matches.length;
-  byId("save").hidden = Boolean(matches.length);
+  byId("save").hidden = Boolean(matches.length || editing?.readOnly);
   byId("save").disabled = saving || checking;
   byId("save-separate").hidden = !matches.length;
   byId("save-separate").disabled = saving;
@@ -153,21 +156,52 @@ function showMatchReview() {
     action.addEventListener("click", () => openMatchedQuote(quote.id));
     const footer = element("footer");
     footer.append(element("small", "Matched by " + quote.reasons.join(" and ")), action);
+    if (editing.mailId && quote.link_allowed && canEditTeam(quote.team)) {
+      const link = element("button", "Link email to this quote", "edit");
+      link.type = "button";
+      link.disabled = saving;
+      link.addEventListener("click", () => linkDraftMail(quote));
+      if (quote.description) row.append(element("p", quote.description));
+      row.append(element("p", "Linking keeps the existing quote and the earliest received date. Draft edits will be discarded."));
+      footer.append(link);
+    }
     row.append(footer);
     list.append(row);
   }
   byId("match-list").replaceChildren(list);
 }
 
+function mailSupplement() {
+  return {site: input("site").value.trim(), service: input("service").value.trim(),
+    request_number: input("request_number").value.trim()};
+}
+
+async function linkDraftMail(quote) {
+  if (saving || !editing?.mailId) return;
+  const body = {mail_id: editing.mailId, mail_revision: editing.mailRevision, action: "link",
+    quote_id: quote.id, quote_version: quote.version, supplement: mailSupplement()};
+  saving = true;
+  showMatchReview();
+  try {
+    await api("/api/mail/resolve", {method: "POST", headers: {"Content-Type":"application/json"},
+      body: JSON.stringify(body)});
+    clearMailSelection();
+    editor.close();
+    message("mail-feedback", "기존 견적에 연결했습니다.");
+    await loadMail();
+  } catch (err) {
+    message("form-error", err.message);
+    scheduleMatchCheck();
+  } finally {
+    saving = false;
+    showMatchReview();
+  }
+}
+
 function scheduleMatchCheck(delay = 0) {
   clearTimeout(matchTimer);
   const read = ++matchRead;
   if (editing?.version !== null) {
-    showMatchReview();
-    return;
-  }
-  if (editing.mailId) {
-    editing.review = {matches: []};
     showMatchReview();
     return;
   }
@@ -179,7 +213,12 @@ function scheduleMatchCheck(delay = 0) {
   if (editing.review) return;
   matchTimer = setTimeout(async () => {
     try {
-      const review = await api("/api/quotes/matches?" + new URLSearchParams({ site, number, request_number: requestNumber }));
+      const params = new URLSearchParams({site, number, request_number: requestNumber});
+      if (editing.mailId) {
+        params.set("mail_id", editing.mailId);
+        params.set("service", input("service").value.trim());
+      }
+      const review = await api("/api/quotes/matches?" + params);
       if (read !== matchRead) return;
       editing.review = review;
     } catch (err) {
@@ -204,7 +243,7 @@ async function openMatchedQuote(id) {
   try {
     const quote = await api("/api/quotes/" + encodeURIComponent(id));
     if (read !== matchRead) return;
-    previousDraft = { id: editing.id, source: editing.source, view: teamView(),
+    previousDraft = { id: editing.id, source: editing.source, view: teamView(), mail: selectedMail,
       values: Object.fromEntries(fields.map(name => [name, input(name).value])), approved: input("approved").checked };
     if (previousDraft.view !== "ALL" && previousDraft.view !== quote.team) location.hash = quote.team;
     openEditor(quote);
@@ -217,17 +256,20 @@ async function openMatchedQuote(id) {
 }
 
 function openEditor(q = null, source = null) {
+  if (!q && !canEditTeam(selectedMail?.team || teamView())) return;
   fileRead++;
   releaseSourceFile();
   form.reset();
   byId("original-contact").hidden = !q?.contact;
   message("form-error", "");
-  editing = { id: q ? q.id : crypto.randomUUID(), version: q ? q.version : null, source };
+  editing = { id: q ? q.id : crypto.randomUUID(), version: q ? q.version : null, source,
+    readOnly: Boolean(q && !canEditTeam(q.team)) };
+  setEditorAccess(form, editing.readOnly);
   if (q) {
     for (const name of fields) input(name).value = q[name] ?? "";
     input("approved").checked = q.approved;
   } else {
-    input("team").value = teamView() === "ALL" ? "" : teamView();
+    input("team").value = newTeam();
   }
   byId("chat-review").hidden = !source;
   const fileLink = byId("source-file");
@@ -269,9 +311,10 @@ function openEditor(q = null, source = null) {
       if (name==="team" || name==="received_date" || !input(name).value) input(name).value = draft[name] || "";
     }
     editing.mailId = selectedMail.id;
+    editing.mailRevision = selectedMail.revision;
   }
   approvalFields();
-  byId("edit-title").textContent = q ? "Edit quote" : "New quote";
+  byId("edit-title").textContent = editing.readOnly ? "View quote" : q ? "Edit quote" : "New quote";
   byId("save").textContent = q ? "Save changes" : "Save";
   if (source) {
     byId("edit-title").textContent = "Review quote draft";
@@ -307,7 +350,10 @@ byId("next-page").addEventListener("click", () => {
   currentPage++;
   render();
 });
-byId("new").addEventListener("click", () => openEditor());
+byId("new").addEventListener("click", () => {
+  clearMailSelection();
+  openEditor();
+});
 const chatText = byId("chat-text");
 byId("chat-example").addEventListener("click", () => {
   chatText.value = "[Demo manager] [9:20 AM] SP DEMO-0502 (18 Example St, Demo Town)\nCould we get a gardening quote?\nDate received: 04/11/2026\nStrata company: Example Strata\nStrata manager: Casey Demo <casey@example.invalid>";
@@ -356,12 +402,14 @@ byId("file-form").addEventListener("submit", async event => {
 byId("close").addEventListener("click", closeEditor);
 byId("cancel").addEventListener("click", closeEditor);
 for (const name of ["number", "request_number", "site"]) input(name).addEventListener("input", () => scheduleMatchCheck(150));
+input("service").addEventListener("input", () => { if (editing?.mailId) scheduleMatchCheck(150); });
 byId("match-retry").addEventListener("click", () => scheduleMatchCheck());
 byId("back-draft").addEventListener("click", () => {
   if (saving || !previousDraft) return;
   const draft = previousDraft;
   previousDraft = null;
   if (teamView() !== draft.view) location.hash = draft.view;
+  selectedMail = draft.mail;
   openEditor(null, draft.source);
   editing.id = draft.id;
   for (const name of fields) input(name).value = draft.values[name];
@@ -399,7 +447,7 @@ byId("save-separate").addEventListener("click", () => {
   if (form.reportValidity()) saveQuote(true);
 });
 async function saveQuote(separate) {
-  if (saving) return;
+  if (saving || editing?.readOnly) return;
   const payload = { id: editing.id, approved: input("approved").checked };
   for (const name of fields) payload[name] = input(name).value.trim();
   if (!payload.site) {
@@ -416,7 +464,10 @@ async function saveQuote(separate) {
     }
     if (separate) payload.review_token = editing.review.review_token;
   }
-  if (editing.mailId) payload.mail_id = editing.mailId;
+  if (editing.mailId) {
+    payload.mail_id = editing.mailId;
+    payload.mail_revision = editing.mailRevision;
+  }
   if (!isNew) payload.version = editing.version;
   saving = true;
   const read = matchRead;

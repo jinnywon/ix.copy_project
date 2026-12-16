@@ -69,6 +69,7 @@ class MailIntakeTest(unittest.TestCase):
         self.add("S5",self.message("forward"))
         self.add("S2",self.message("unreadable",detail="Other"),issues=["Unreadable attachment"])
         server = ThreadingHTTPServer(("127.0.0.1",0),app.Handler)
+        server.access = app.access.Policy.local("admin")
         self.addCleanup(server.server_close)
         server.frontend_port = server.server_port
         server.mail_status = "test"

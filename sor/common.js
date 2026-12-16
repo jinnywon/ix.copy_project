@@ -4,6 +4,46 @@ if (window.self !== window.top) document.documentElement.classList.add("in-ix-ta
 
 const byId = id => document.getElementById(id);
 const teams = ["ALL", "S1", "S2", "S3", "S4", "S5"];
+const sorUser = (() => {
+  try { return JSON.parse(document.body.dataset.user); }
+  catch { return {email: "Restart the SOR server", writable: []}; }
+})();
+
+function canEditTeam(team) {
+  return team === "ALL" ? sorUser.writable.length > 0 : sorUser.writable.includes(team);
+}
+
+function newTeam() {
+  if (teamView() !== "ALL") return teamView();
+  return sorUser.writable.length === 1 ? sorUser.writable[0] : "";
+}
+
+function setEditorAccess(form, readOnly) {
+  const select = form.elements.namedItem("team");
+  for (const option of select.options) {
+    option.hidden = Boolean(option.value && !readOnly && !canEditTeam(option.value));
+    option.disabled = option.hidden;
+  }
+  select.disabled = readOnly || sorUser.writable.length === 1;
+  for (const field of form.querySelectorAll("input, textarea")) {
+    if (field.type === "checkbox") field.disabled = readOnly;
+    else field.readOnly = readOnly;
+  }
+  form.classList.toggle("view-only", readOnly);
+  form.querySelector('button[type="submit"]').hidden = readOnly;
+  form.querySelector(".actions .secondary").textContent = readOnly ? "Close" : "Cancel";
+}
+
+function showAccess(team, dashboard) {
+  const writable = canEditTeam(team);
+  const scope = sorUser.admin ? "All teams" : sorUser.writable.join(", ");
+  byId("access-user").textContent = (sorUser.preview ? "Local test · " : "") + sorUser.email;
+  byId("access-mode").textContent = dashboard ? "Dashboard · View only" :
+    !writable ? team + " · View only" : "Can edit · " + scope;
+  byId("access-mode").classList.toggle("read-only", dashboard || !writable);
+  for (const name of ["new", "terminations-new", "refunds-new"]) byId(name).hidden = !writable;
+  document.querySelector(".intake").hidden = !writable;
+}
 
 function element(tag, text = "", className = "") {
   const node = document.createElement(tag);
@@ -57,6 +97,7 @@ function showSheet() {
   if (currentSheet() === "review" && team === "ALL") history.replaceState(null, "", "/sor/dashboard");
   const sheet = currentSheet();
   const dashboard = sheet === "dashboard";
+  showAccess(team, dashboard);
   const panel = dashboard ? "review" : sheet;
   document.title = dashboard ? "SOR · Dashboard" : "SOR · " + team + " · " + sheets[sheet];
   selectLink(dashboardLink, dashboard);

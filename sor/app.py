@@ -1,8 +1,13 @@
 """SOR local quote register. Requires Python 3.9+ (standard library only)."""
 
 import argparse
+import html
+import os
+import access
+from access import TEAMS
 import graph_mail
 import mail_intake
+from mail_extract import street_key
 import hashlib
 import json
 import re
@@ -18,8 +23,7 @@ from uuid import UUID
 
 ROOT = Path(__file__).resolve().parent
 APP_ID = "ix-sor-local"
-REVISION = 7
-TEAMS = ("S1", "S2", "S3", "S4", "S5")
+REVISION = 8
 OPTIONAL_QUOTE_FIELDS = {
     "strata_company": 250, "strata_manager": 120, "strata_email": 254,
     "request_number": 80, "description": 4000, "due_date": 10,
@@ -196,19 +200,22 @@ def sp_numbers(site):
 
 def quote_review(db, number, site, request_number=""):
     key, codes = quote_number_key(number), sp_numbers(site)
-    request_key = quote_number_key(request_number)
+    request_key = mail_intake.request_key(request_number)
+    street = street_key(site)
     matches = []
-    if key or codes or request_key:
+    if key or codes or request_key or street:
         rows = db.execute("""SELECT id, version, number, request_number, team, site, kind, service, received_date,
                                     sent_date, approved, approved_date FROM quotes ORDER BY rowid DESC""")
         for row in rows:
             reasons = []
-            if request_key and request_key == quote_number_key(row["request_number"]):
+            if request_key and request_key == mail_intake.request_key(row["request_number"]):
                 reasons.append("external request number")
             if key and key == quote_number_key(row["number"]):
                 reasons.append("quote number")
             if codes and codes.intersection(sp_numbers(row["site"])):
                 reasons.append("SP number")
+            elif street and street == street_key(row["site"]):
+                reasons.append("site address")
             if reasons:
                 matches.append(dict(record(row), reasons=reasons))
     matches.sort(key=lambda q: ("external request number" in q["reasons"], len(q["reasons"]),
@@ -216,7 +223,7 @@ def quote_review(db, number, site, request_number=""):
     token = None
     if matches:
         versions = sorted((q["id"], q["version"]) for q in matches)
-        review_inputs = [key, sorted(codes), versions]
+        review_inputs = [key, sorted(codes), versions, street]
         if request_key:
             review_inputs.append(request_key)
         token = hashlib.sha256(json.dumps(review_inputs).encode()).hexdigest()
@@ -240,6 +247,14 @@ def check_termination_link(db, values, existing):
 
 
 class Handler(BaseHTTPRequestHandler):
+    def current_user(self):
+        policy = getattr(self.server, "access", None)
+        return policy.user(self.headers) if policy else None
+
+    def require_write(self, team):
+        if team not in self.user.writable:
+            raise RequestError(403, "You have read-only access to this team.")
+
     def register_path(self):
         path = urlsplit(self.path).path
         return path.removeprefix("/sor") if path.startswith("/sor/") else ""
@@ -256,9 +271,19 @@ class Handler(BaseHTTPRequestHandler):
 
     def do_GET(self):
         path = self.register_path()
+        if path == "/api/health":
+            return self.respond(200, {"app": APP_ID, "revision": REVISION,
+                                      "profile": getattr(getattr(self.server, "access", None), "profile", None)})
+        self.user = self.current_user()
+        if not self.user:
+            return self.respond(401, {"error": "Sign in to ix with a company account."})
+        if path == "/api/access":
+            return self.respond(200, self.user.public())
         if path in VIEWS:
             # Serve one document so switching sheets keeps the surrounding ix tab and open inputs.
             page = (ROOT / "index.html").read_bytes()
+            profile = html.escape(json.dumps(self.user.public())).encode()
+            page = page.replace(b"__SOR_ACCESS__", profile)
             for panel in ("terminations", "refunds", "reports", "calculator"):
                 marker = f"<!-- {panel} -->".encode()
                 page = page.replace(marker, (ROOT / f"{panel}.html").read_bytes())
@@ -285,16 +310,13 @@ class Handler(BaseHTTPRequestHandler):
                 return self.respond(503, {"error": "File reader is unavailable. Run npm ci in the sor folder."})
             return self.respond(200, (ROOT / name).read_bytes(), mime)
         if path == "/api/mail":
-            with closing(connect(self.server.db_path)) as db:
-                items = [dict(row) for row in db.execute("""SELECT id,team,subject,body,link,draft,reasons,candidate
-                        FROM mail_items WHERE status='review' ORDER BY id DESC""")]
-                sources = [dict(row) for row in db.execute("SELECT quote_id,subject,link FROM mail_items WHERE quote_id IS NOT NULL")]
-            for item in items:
-                for field in ("draft","reasons"):
-                    item[field] = json.loads(item[field])
-            return self.respond(200, {"status":self.server.mail_status,"items":items,"sources":sources})
-        if path == "/api/health":
-            return self.respond(200, {"app": APP_ID, "revision": REVISION})
+            try:
+                with closing(connect(self.server.db_path)) as db, db:
+                    db.execute("BEGIN")
+                    inbox = mail_intake.mailbox_view(db)
+                return self.respond(200, dict(access.mailbox_view(inbox, self.user), status=self.server.mail_status))
+            except sqlite3.Error:
+                return self.respond(503, {"error": "Could not refresh the mailbox. Try again."})
         if path.startswith("/api/quotes/"):
             try:
                 with closing(connect(self.server.db_path)) as db:
@@ -302,6 +324,17 @@ class Handler(BaseHTTPRequestHandler):
                         query = parse_qs(urlsplit(self.path).query)
                         review = quote_review(db, query.get("number", [""])[0], query.get("site", [""])[0],
                                               query.get("request_number", [""])[0])
+                        if review["matches"] and "mail_id" in query:
+                            item = db.execute("SELECT team,draft FROM mail_items WHERE id=? AND status='review'",
+                                              (query["mail_id"][0],)).fetchone()
+                            if item and item["team"] in self.user.writable:
+                                fields = {k: values[0] for k, values in query.items()}
+                                options = mail_intake.link_options(db, json.loads(item["draft"]), fields)
+                                descriptions = {q["id"]: q["description"] for q in options}
+                                for match in review["matches"]:
+                                    if match["id"] in descriptions and match["team"] in self.user.writable:
+                                        match["link_allowed"] = True
+                                        match["description"] = descriptions[match["id"]]
                         return self.respond(200, review)
                     row = db.execute("SELECT * FROM quotes WHERE id = ?", (path.rsplit("/", 1)[1],)).fetchone()
                     if row is not None:
@@ -320,6 +353,11 @@ class Handler(BaseHTTPRequestHandler):
         self.respond(404, {"error": "This record or page could not be found."})
 
     def save(self):
+        self.user = self.current_user()
+        if not self.user:
+            raise RequestError(401, "Sign in to ix with a company account.")
+        if not self.user.writable:
+            raise RequestError(403, "You have read-only access to the SOR register.")
         create = self.command == "POST"
         path = self.register_path()
         collection, _, tail = path.rpartition("/")
@@ -331,7 +369,10 @@ class Handler(BaseHTTPRequestHandler):
             raise RequestError(415, "Send the request as JSON.")
         origin = self.headers.get("Origin")
         port = self.server.frontend_port
-        if origin and origin not in (f"http://127.0.0.1:{port}", f"http://localhost:{port}"):
+        expected = self.server.access.origin
+        if expected and origin != expected:
+            raise RequestError(403, "Save the record from the ix page.")
+        if not expected and origin and origin not in (f"http://127.0.0.1:{port}", f"http://localhost:{port}"):
             raise RequestError(403, "Save the record from the local ix page.")
         length = int(self.headers.get("Content-Length", "0"))
         if not 0 < length <= 32768:
@@ -342,25 +383,49 @@ class Handler(BaseHTTPRequestHandler):
         if mail_action:
             with closing(connect(self.server.db_path)) as db, db:
                 db.execute("BEGIN IMMEDIATE")
-                item = self.pending_mail(db, body.get("mail_id"))
                 action = body.get("action")
-                if action not in ("link","dismiss") or (action=="link" and not item["candidate"]):
-                    raise RequestError(400, "Choose an existing match or dismiss the email.")
-                linked = item["candidate"] if action=="link" else None
-                if linked:
-                    received = json.loads(item["draft"])["received_date"]
-                    db.execute("UPDATE quotes SET received_date=?,version=version+1 WHERE id=? AND (received_date='' OR received_date>?)",
-                               (received,linked,received))
-                db.execute("UPDATE mail_items SET status=?,quote_id=? WHERE id=?", (action,linked,item["id"]))
+                if action not in ("link", "dismiss", "restore"):
+                    raise RequestError(400, "Choose a mail action.")
+                item = self.check_mail(db, body, "dismiss" if action == "restore" else "review")
+                linked = None
+                if action == "link":
+                    draft = json.loads(item["draft"])
+                    fields = body.get("supplement", {})
+                    if not isinstance(fields, dict):
+                        raise RequestError(400, "Check the supplied details.")
+                    matches = mail_intake.link_options(db, draft, fields)
+                    linked = body.get("quote_id")
+                    if linked is None:
+                        # Legacy clients only present the original, single proposed match.
+                        linked = item["candidate"]
+                        valid = linked and linked == mail_intake.sole_candidate(matches)
+                    else:
+                        valid = any(q["id"] == linked and q["version"] == body.get("quote_version")
+                                    and not q["conflicts"] for q in matches)
+                    if not valid:
+                        raise RequestError(409, "연결할 견적이 바뀌었거나 일치하지 않습니다. 후보를 다시 확인해 주세요.")
+                    self.require_write(next(q["team"] for q in matches if q["id"] == linked))
+                    received = draft["received_date"]
+                    if received:
+                        db.execute("""UPDATE quotes SET received_date=?,version=version+1
+                                      WHERE id=? AND (received_date='' OR received_date>?)""",
+                                   (received, linked, received))
+                status = "review" if action == "restore" else action
+                db.execute("UPDATE mail_items SET status=?,quote_id=?,revision=revision+1 WHERE id=?",
+                           (status, linked, item["id"]))
                 return 200, {"saved": True}
         record_id = body.get("id") if create else tail
         if not isinstance(record_id, str) or str(UUID(record_id)) != record_id:
             raise RequestError(400, "The record ID is invalid.")
         values = validate(body, table)
+        self.require_write(values["team"])
         with closing(connect(self.server.db_path)) as db, db:
             db.execute("BEGIN IMMEDIATE")
             query = f"SELECT * FROM {table} WHERE id = ?"
             existing = db.execute(query, (record_id,)).fetchone()
+            # A reassignment must be authorized for both the stored and the proposed team.
+            if existing is not None:
+                self.require_write(existing["team"])
             if create and existing is not None:
                 if all(existing[key] == value for key, value in values.items()):
                     return 200, record(existing)
@@ -369,12 +434,13 @@ class Handler(BaseHTTPRequestHandler):
             if mail_id is not None and table != "quotes":
                 raise RequestError(400, "Only quotes can be linked to a mailbox request.")
             if mail_id is not None:
-                self.pending_mail(db, mail_id)
-            if create and table == "quotes" and mail_id is None:
+                self.check_mail(db, body)
+            if create and table == "quotes":
                 # Check under the same write lock as the insert, after handling same-ID retries.
                 review = quote_review(db, values["number"], values["site"], values.get("request_number", ""))
                 if review["matches"] and body.get("review_token") != review["review_token"]:
-                    return 409, {"error": "Review the current matching quotes before saving.", "review": review}
+                    if mail_id is None or values["number"] or mail_intake.QuoteIndex(db).find({"request_number": "", "description": "", **values}):
+                        return 409, {"error": "Review the current matching quotes before saving.", "review": review}
             if not create and type(body.get("version")) is not int:
                 raise RequestError(400, "The record version is missing. Reopen the record.")
             if not create and (existing is None or existing["version"] != body["version"]):
@@ -393,16 +459,18 @@ class Handler(BaseHTTPRequestHandler):
                            (*values.values(), record_id))
                 status = 200
             if mail_id is not None:
-                db.execute("UPDATE mail_items SET status='registered',quote_id=? WHERE id=?",(record_id,mail_id))
+                db.execute("UPDATE mail_items SET status='registered',quote_id=?,revision=revision+1 WHERE id=?",(record_id,mail_id))
             result = record(db.execute(query, (record_id,)).fetchone())
         return status, result
 
-    def pending_mail(self, db, mail_id):
+    def check_mail(self, db, body, status="review"):
+        mail_id = body.get("mail_id")
         if type(mail_id) is not int:
             raise RequestError(400, "Select a review item.")
-        item = db.execute("SELECT * FROM mail_items WHERE id=? AND status='review'", (mail_id,)).fetchone()
-        if item is None:
-            raise RequestError(409, "Another reviewer already handled this email.")
+        item = db.execute("SELECT * FROM mail_items WHERE id=? AND status=?", (mail_id, status)).fetchone()
+        if item is None or item["revision"] != body.get("mail_revision", 1):
+            raise RequestError(409, "다른 화면에서 처리된 메일입니다. 목록을 다시 확인해 주세요.")
+        self.require_write(item["team"])
         return item
 
     def handle_save(self):
@@ -426,8 +494,11 @@ def main():
     parser.add_argument("--database", type=Path, default=data_root / "quotes.sqlite3")
     parser.add_argument("--port", type=int, default=8766)
     parser.add_argument("--frontend-port", type=int)
+    parser.add_argument("--preview-as", choices=access.PROFILES, help="Local test identity only")
     args = parser.parse_args()
+    policy = access.Policy.from_environment(os.environ, args.preview_as)
     with ThreadingHTTPServer(("127.0.0.1", args.port), Handler) as server:
+        server.access = policy
         server.frontend_port = args.frontend_port or server.server_port
         server.db_path = args.database.resolve()
         initialize(server.db_path)

@@ -36,7 +36,7 @@ if pw:
 # 같은 주소의 다른 화면으로 가는 메뉴: /compare(이 앱), /setup·/extra(xero-setup Node 앱이 같은 서버에서 앞단으로 돈다).
 # SETUP_URL 환경변수를 주면 다른 서버 주소로 보낼 수 있다(비우면 같은 주소).
 SETUP_URL = os.environ.get("SETUP_URL", "").rstrip("/")
-sor_preview = os.environ.get("IX_SOR_PREVIEW") == "1"
+sor_preview = (os.environ.get("IX_SOR_PREVIEW") == "1" or os.environ.get("IX_SOR_ENABLED") == "1")
 menu = st.container(key="ix_views") if sor_preview else st
 menu_html = (
     """<style>

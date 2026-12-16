@@ -36,9 +36,9 @@ function render() {
     const row = element("tr");
     row.dataset.refundId = refund.id;
     const amount = refund.amount_cents === null ? "Not entered" : dollars.format(refund.amount_cents / 100);
-    const edit = element("button", "Edit", "edit");
+    const edit = element("button", canEditTeam(refund.team) ? "Edit" : "View", "edit");
     edit.type = "button";
-    edit.setAttribute("aria-label", "Edit refund for " + refund.site);
+    edit.setAttribute("aria-label", edit.textContent + " refund for " + refund.site);
     edit.addEventListener("click", () => openEditor(refund));
     const actions = element("td");
     actions.append(edit);
@@ -51,7 +51,8 @@ function render() {
   byId("empty").hidden = Boolean(visible.length);
   if (loaded) {
     byId("empty-title").textContent = term ? "No matching refunds" : "No refunds yet";
-    byId("empty-text").textContent = term ? "Change or clear the search." : "Choose New refund to enter the site and amount.";
+    byId("empty-text").textContent = term ? "Change or clear the search." :
+      canEditTeam(team) ? "Choose New refund to enter the site and amount." : "This team has no refunds to display.";
   }
 }
 
@@ -72,17 +73,20 @@ async function refresh() {
 }
 
 function openEditor(record = null) {
+  if (!record && !canEditTeam(teamView())) return;
   form.reset();
   message("form-error", "");
   if (record) {
     for (const name of ["team", "site", "refund_date", "note"]) field(name).value = record[name];
     field("amount").value = record.amount_cents === null ? "" : (record.amount_cents / 100).toFixed(2);
   } else {
-    field("team").value = teamView() === "ALL" ? "" : teamView();
+    field("team").value = newTeam();
   }
   editing = record || { id: crypto.randomUUID() };
+  const readOnly = Boolean(record && !canEditTeam(record.team));
+  setEditorAccess(form, readOnly);
   byId("sample").hidden = Boolean(record);
-  byId("edit-title").textContent = record ? "Edit refund" : "New refund";
+  byId("edit-title").textContent = readOnly ? "View refund" : record ? "Edit refund" : "New refund";
   byId("save").textContent = record ? "Save changes" : "Save";
   editor.showModal();
   field(record ? "amount" : "site").focus();
@@ -90,7 +94,7 @@ function openEditor(record = null) {
 
 form.addEventListener("submit", async event => {
   event.preventDefault();
-  if (saving) return;
+  if (saving || !canEditTeam(editing.team || field("team").value)) return;
   saving = true;
   byId("save").disabled = true;
   message("form-error", "");
