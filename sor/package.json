@@ -4,11 +4,12 @@
   "private": true,
   "scripts": {
     "start": "python3 app.py",
-    "test": "node --test quote-draft.test.cjs sheets.test.js"
+    "test": "node --test quote-draft.test.cjs sheets.test.js excel.test.js"
   },
   "dependencies": {
     "@tesseract.js-data/eng": "1.0.0",
     "@tesseract.js-data/kor": "1.0.0",
+    "exceljs": "4.4.0",
     "pdfjs-dist": "5.4.624",
     "tesseract.js": "7.0.0"
   },

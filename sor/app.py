@@ -41,6 +41,8 @@ FIELDS_BY_TABLE = {"quotes": TEXT_FIELDS, "terminations": TERMINATION_FIELDS, "r
 COLLECTIONS = {"/api/" + table: table for table in FIELDS_BY_TABLE}
 VIEWS = {"/", "/terminations", "/refunds", "/review", "/dashboard", "/calculator"}
 ASSETS = {
+    "/excel.js": ("excel.js", "text/javascript"),
+    "/exceljs.min.js": ("node_modules/exceljs/dist/exceljs.min.js", "text/javascript"),
     "/reports.js": ("reports.js", "text/javascript"),
     "/calculator.js": ("calculator.js", "text/javascript"),
     "/pricing.js": ("pricing.js", "text/javascript"),

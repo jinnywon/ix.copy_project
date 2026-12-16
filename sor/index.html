@@ -14,6 +14,7 @@
   <script type="module" src="/sor/refunds.js"></script>
   <script type="module" src="/sor/reports.js"></script>
   <script type="module" src="/sor/calculator.js"></script>
+  <script type="module" src="/sor/excel.js"></script>
 </head>
 <body>
   <header class="top">
@@ -59,7 +60,12 @@
     </section>
     <section class="panel" aria-labelledby="list-title">
       <div class="list-head"><div><h2 id="list-title">Quotes</h2><span class="count" id="count" aria-live="polite" aria-atomic="true">0</span></div>
-        <button id="reload" class="quiet" type="button">Refresh</button></div>
+        <div>
+          <button id="export-excel" class="quiet" type="button" title="Export this team and date range by quote received date, termination request date and refund date">Export Excel</button>
+          <button id="reload" class="quiet" type="button">Refresh</button>
+        </div>
+      </div>
+      <p id="export-error" role="alert" class="error" hidden></p>
       <form id="quote-filters" role="search" aria-label="Filter quotes">
         <label>Search quotes <kbd>Ctrl + F</kbd><input type="search" data-find name="query" placeholder="Site, number, manager, service or date"></label>
         <label><span id="quote-status-label">Status</span><select name="status" aria-labelledby="quote-status-label"><option value="">All statuses</option><option>Registered</option><option>Sent</option><option>Approved</option></select></label>
