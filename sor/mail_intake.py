@@ -6,7 +6,8 @@ from difflib import SequenceMatcher
 from uuid import uuid4
 from zoneinfo import ZoneInfo
 
-from mail_extract import PLAN, REQUEST, extract_request, key, street_key, unique
+from mail_extract import PLAN, REQUEST, extract_request, key, service_name, street_key, unique
+from quote_options import OPTIONS, canonical_service
 
 
 def initialize(db):
@@ -63,7 +64,7 @@ class QuoteIndex:
     def find(self, draft):
         identity = identities(draft)
         plans, street, ref, site = identity
-        service = key(draft["service"])
+        service = key(canonical_service(draft["service"]))
         scope = scope_key(draft["description"])
         seen = set()
         matches = []
@@ -77,15 +78,20 @@ class QuoteIndex:
                 same_street = bool(street and street == other_street)
                 different_plan = plans and other_plans and not same_plan
                 different_street = street and other_street and not same_street
-                other_service = key(q["service"])
+                other_service = key(canonical_service(q["service"]))
                 other_scope = scope_key(q["description"])
                 different_service = service and other_service and service != other_service
                 different_scope = scope and other_scope and scope != other_scope
+                # Tree jobs used to be classified as Gardening. Keep a likely
+                # resend for review without rewriting history or auto-linking it.
+                legacy_tree = (service == "tree services" and other_service == "gardening"
+                               and service_name(q["description"]) == "Tree services")
                 # A rephrased question is weak evidence of a new job. A different explicit
                 # scope or service can stand alone unless the same reference was supplied.
                 changed_job = (different_scope and not (REQUEST.search(scope) or REQUEST.search(other_scope))
                                and SequenceMatcher(None, scope[:300], other_scope[:300]).ratio() < 0.85)
-                if not (same_ref or different_plan or different_street) and (different_service or changed_job):
+                if not (same_ref or different_plan or different_street) and (
+                        (different_service and not legacy_tree) or changed_job):
                     continue
                 conflicts = [name for name, conflict in (
                     ("SP", different_plan), ("주소", different_street), ("서비스", different_service),
@@ -141,6 +147,7 @@ def mailbox_view(db):
     index = None
     for row in rows:
         draft = json.loads(row["draft"])
+        draft["service"] = canonical_service(draft["service"])
         summary = {k: row[k] for k in ("id", "team", "subject", "link", "revision", "status")}
         summary.update({k: draft[k] for k in ("received_date", "site", "request_number", "service")})
         if row["quote_id"]:
@@ -195,6 +202,9 @@ def ingest(db, team, mail, files=(), issues=(), domain=""):
         return
     draft, reasons = result
     draft.update(team=team, received_date=sydney_day(mail.get("receivedDateTime")))
+    draft["service"] = canonical_service(draft["service"])
+    if draft["service"] and draft["service"] not in OPTIONS[team]["service"]:
+        reasons.append(f"{team}팀에서 제공하는 서비스 중 하나를 선택해 주세요.")
     if not draft["received_date"]:
         reasons.append("메일 수신일을 확인할 수 없습니다. 원본에서 확인해 주세요.")
     matches = QuoteIndex(db).find(draft)

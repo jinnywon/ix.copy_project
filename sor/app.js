@@ -5,6 +5,7 @@ let mailSources = [];
 const fields = ["description","team", "number", "request_number", "site", "contact", "manager", "kind", "service",
   "strata_company", "strata_manager", "strata_email", "received_date", "due_date", "sent_date", "approved_date"];
 const form = byId("form");
+const allServices = [...new Set(Object.values(quoteOptions).flatMap(options => options.service))];
 const filters = byId("quote-filters");
 const editor = byId("editor");
 const input = (name) => form.elements.namedItem(name);
@@ -21,7 +22,44 @@ const pageSize = 100;
 let currentPage = 1;
 
 function quoteStatus(q) {
-  return q.approved ? "Approved" : q.sent_date ? "Sent" : "Registered";
+  return q.approved ? "Approved" : q.sent_date ? "Sent" : "Requested";
+}
+
+function setQuoteChoices(manager, service) {
+  const team = input("team").value;
+  // An ALL draft may already have a service before the user picks a team.
+  const choices = quoteOptions[team] || { manager: [], service: allServices };
+  for (const [name, value] of Object.entries({manager, service})) {
+    const select = input(name);
+    const label = name === "manager" ? "sub manager" : "service";
+    const placeholder = name === "manager" ? (team ? "Unassigned" : "Select a team first") : "Select service";
+    select.replaceChildren(new Option(placeholder, ""), ...choices[name].map(text => new Option(text, text)));
+    select.disabled = editing.readOnly || (!team && name === "manager");
+    // Preserve historical labels on the original record only.
+    const legacy = editing.original?.team === team && editing.original[name] === value;
+    if (legacy && value && !choices[name].includes(value)) {
+      select.add(new Option(value, value));
+    }
+    select.value = value;
+    const unavailable = select.selectedIndex < 0;
+    if (unavailable) select.value = "";
+    message(name + "-hint", unavailable && team ? "“" + value + "” is unavailable for " + team + ". Select a " + label + "." : "");
+  }
+}
+
+function fillQuoteFields(values) {
+  for (const name of fields) {
+    if (name !== "manager" && name !== "service") input(name).value = values[name] ?? "";
+  }
+  setQuoteChoices(values.manager || "", values.service || "");
+  input("approved").checked = Boolean(values.approved);
+  input("team_force").checked = Boolean(values.team_force);
+  approvalFields();
+}
+
+function quoteValues() {
+  const values = Object.fromEntries(fields.map(name => [name, input(name).value]));
+  return {...values, approved: input("approved").checked, team_force: input("team_force").checked};
 }
 
 function render() {
@@ -41,6 +79,7 @@ function render() {
           (to.value && q.received_date > to.value)) return false;
     }
     if (numberOnly) return searchKey(q.number) === searchKey(numberOnly[1]);
+    if (term === "tf" || term === "teamforce") return q.team_force;
     return !term || matchesText(term, fields.map(key => q[key]).concat(quoteStatus(q), q.manager || "Unassigned"));
   });
   byId("list-title").textContent = (team === "ALL" ? "All" : team) + " quotes";
@@ -85,7 +124,10 @@ function render() {
     terminate.setAttribute("aria-label", "New termination for " + q.site);
     actions.append(edit);
     if (writable) actions.append(terminate);
-    row.append(element("td", q.team), site, element("td", q.service || "—"),
+    const tf = element("td", q.team_force ? "" : "—");
+    tf.setAttribute("aria-label", q.team_force ? "Also requested from Team Force" : "No Team Force request");
+    if (q.team_force) tf.append(element("span", "✓", "tf-mark"));
+    row.append(element("td", q.team), site, tf, element("td", q.service || "—"),
       element("td", q.manager || "Unassigned"), element("td", q.received_date || "—"), element("td", q.sent_date || "—"),
       element("td", q.approved_date || "—"), badge, actions);
     fragment.append(row);
@@ -243,8 +285,7 @@ async function openMatchedQuote(id) {
   try {
     const quote = await api("/api/quotes/" + encodeURIComponent(id));
     if (read !== matchRead) return;
-    previousDraft = { id: editing.id, source: editing.source, view: teamView(), mail: selectedMail,
-      values: Object.fromEntries(fields.map(name => [name, input(name).value])), approved: input("approved").checked };
+    previousDraft = { id: editing.id, source: editing.source, view: teamView(), mail: selectedMail, values: quoteValues() };
     if (previousDraft.view !== "ALL" && previousDraft.view !== quote.team) location.hash = quote.team;
     openEditor(quote);
   } catch (err) {
@@ -262,38 +303,33 @@ function openEditor(q = null, source = null) {
   form.reset();
   byId("original-contact").hidden = !q?.contact;
   message("form-error", "");
-  editing = { id: q ? q.id : crypto.randomUUID(), version: q ? q.version : null, source,
+  editing = { id: q ? q.id : crypto.randomUUID(), version: q ? q.version : null, source, original: q,
     readOnly: Boolean(q && !canEditTeam(q.team)) };
   setEditorAccess(form, editing.readOnly);
-  if (q) {
-    for (const name of fields) input(name).value = q[name] ?? "";
-    input("approved").checked = q.approved;
-  } else {
-    input("team").value = newTeam();
-  }
+  const values = q ? {...q} : {team: newTeam()};
   byId("chat-review").hidden = !source;
   const fileLink = byId("source-file");
   fileLink.hidden = !source?.file;
+  const serviceConflict = selectedMail?.draft.service && source?.draft.service &&
+    selectedMail.draft.service !== source.draft.service;
   if (source) {
-    const draft = source.mailDraft ?? parseClientQuotationRequest(source.documentText) ?? parseChatQuote(source.parseText ?? source.text);
-    if (source.imageSite && !draft.ambiguousRequest) {
-      draft.site = source.imageSite.site;
-      draft.ambiguousSite = Boolean(source.imageSite.ambiguousSite);
-    }
-    input("number").value = draft.number || "";
-    input("request_number").value = draft.request_number || "";
+    const draft = source.draft;
+    values.number = draft.number;
+    values.request_number = draft.request_number;
     const labels = { site: "site", service: "service", received_date: "date received",
       strata_company: "strata company", strata_manager: "strata manager", strata_email: "strata email" };
     for (const name of Object.keys(labels)) {
-      input(name).value = draft[name] || "";
+      values[name] = draft[name];
     }
     const missing = Object.entries(labels)
-      .filter(([name]) => !input(name).value && !selectedMail?.draft[name])
+      .filter(([name]) => !values[name] && !selectedMail?.draft[name])
       .map(([, label]) => label);
     let result = "Check the details before saving the quote.";
     if (draft.needsMailCrop) result = "The open message could not be separated from the inbox. Upload a crop of the message or enter the details manually.";
     else if (draft.ambiguousRequest) result = "Multiple requests found. Choose a file for one request or enter it manually.";
     else if (draft.ambiguousSite) result = "Multiple sites found. Enter the details for this quote only.";
+    else if (serviceConflict) result = "The email and the new source indicate different services. Check both and choose a service.";
+    else if (draft.serviceReview) result = "The service is unclear or more than one was mentioned. Check the request and choose a service.";
     else if (source.file && !source.parseText.trim()) result = "No clear text was found. Check the original file and enter the details.";
     else if (missing.length) result = "Check the source for " + missing.join(", ") + ".";
     byId("chat-result").textContent = result;
@@ -308,12 +344,16 @@ function openEditor(q = null, source = null) {
   if (!q && selectedMail) {
     const draft = selectedMail.draft;
     for (const name of ["team","site","description","service","request_number","received_date"]) {
-      if (name==="team" || name==="received_date" || !input(name).value) input(name).value = draft[name] || "";
+      if (name === "service" && (source?.draft.serviceReview || serviceConflict)) {
+        values.service = "";
+        continue;
+      }
+      if (name==="team" || name==="received_date" || !values[name]) values[name] = draft[name];
     }
     editing.mailId = selectedMail.id;
     editing.mailRevision = selectedMail.revision;
   }
-  approvalFields();
+  fillQuoteFields(values);
   byId("edit-title").textContent = editing.readOnly ? "View quote" : q ? "Edit quote" : "New quote";
   byId("save").textContent = q ? "Save changes" : "Save";
   if (source) {
@@ -355,13 +395,16 @@ byId("new").addEventListener("click", () => {
   openEditor();
 });
 const chatText = byId("chat-text");
+// Resolve the shared rules before the first paste. Loading only on submit
+// leaves the previous editor's values around while the module graph loads.
+const chatParser = import("/sor/kakao-draft.js").catch(() => null);
 byId("chat-example").addEventListener("click", () => {
   chatText.value = "[Demo manager] [9:20 AM] SP DEMO-0502 (18 Example St, Demo Town)\nCould we get a gardening quote?\nDate received: 04/11/2026\nStrata company: Example Strata\nStrata manager: Casey Demo <casey@example.invalid>";
   chatText.setCustomValidity("");
   chatText.focus();
 });
 chatText.addEventListener("input", () => chatText.setCustomValidity(""));
-byId("chat-form").addEventListener("submit", event => {
+byId("chat-form").addEventListener("submit", async event => {
   event.preventDefault();
   const original = chatText.value.trim();
   if (!original) {
@@ -369,7 +412,15 @@ byId("chat-form").addEventListener("submit", event => {
     chatText.reportValidity();
     return;
   }
-  openEditor(null, { text: original });
+  const read = ++fileRead;
+  const parser = await chatParser;
+  if (read !== fileRead || editor.open || chatText.value.trim() !== original) return;
+  if (!parser) {
+    chatText.setCustomValidity("Could not read the request. Refresh the page or enter the quote manually.");
+    chatText.reportValidity();
+    return;
+  }
+  openEditor(null, { text: original, draft: parser.parseChatQuote(original) });
 });
 const fileInput = byId("quote-file");
 const fileStatus = byId("file-status");
@@ -384,13 +435,13 @@ byId("file-form").addEventListener("submit", async event => {
   byId("read-file").disabled = true;
   fileStatus.textContent = "Opening file…";
   try {
-    const { readQuoteFile } = await import("/sor/file-draft.js");
+    const { readQuoteFile, parseFileDraft } = await import("/sor/file-draft.js");
     const source = await readQuoteFile(file, text => { fileStatus.textContent = text; });
     if (read !== fileRead || editor.open) {
       fileStatus.textContent = "Choose Create draft from file again when you are ready.";
       return;
     }
-    openEditor(null, source);
+    openEditor(null, { ...source, draft: parseFileDraft(source) });
     fileStatus.textContent = "";
   } catch (err) {
     fileStatus.textContent = err.message;
@@ -401,7 +452,12 @@ byId("file-form").addEventListener("submit", async event => {
 });
 byId("close").addEventListener("click", closeEditor);
 byId("cancel").addEventListener("click", closeEditor);
-for (const name of ["number", "request_number", "site"]) input(name).addEventListener("input", () => scheduleMatchCheck(150));
+for (const name of ["number", "site"]) input(name).addEventListener("input", () => scheduleMatchCheck(150));
+input("team").addEventListener("change", () => {
+  setQuoteChoices(input("manager").value, input("service").value);
+  if (editing?.mailId) scheduleMatchCheck();
+});
+for (const name of ["manager", "service"]) input(name).addEventListener("change", () => message(name + "-hint", ""));
 input("service").addEventListener("input", () => { if (editing?.mailId) scheduleMatchCheck(150); });
 byId("match-retry").addEventListener("click", () => scheduleMatchCheck());
 byId("back-draft").addEventListener("click", () => {
@@ -412,9 +468,7 @@ byId("back-draft").addEventListener("click", () => {
   selectedMail = draft.mail;
   openEditor(null, draft.source);
   editing.id = draft.id;
-  for (const name of fields) input(name).value = draft.values[name];
-  input("approved").checked = draft.approved;
-  approvalFields();
+  fillQuoteFields(draft.values);
   scheduleMatchCheck();
 });
 editor.addEventListener("cancel", (event) => { if (saving) event.preventDefault(); });
@@ -436,7 +490,7 @@ byId("sample").addEventListener("click", () => {
     strata_company: "Example Strata", strata_manager: "Casey Demo", strata_email: "casey@example.invalid",
     manager: "", kind: "Regular", service: "Cleaning",
     received_date: "2026-11-02" };
-  for (const [name, value] of Object.entries(sample)) input(name).value = value;
+  fillQuoteFields({...quoteValues(), ...sample});
   scheduleMatchCheck();
 });
 form.addEventListener("submit", event => {
@@ -448,8 +502,8 @@ byId("save-separate").addEventListener("click", () => {
 });
 async function saveQuote(separate) {
   if (saving || editing?.readOnly) return;
-  const payload = { id: editing.id, approved: input("approved").checked };
-  for (const name of fields) payload[name] = input(name).value.trim();
+  const payload = { id: editing.id, ...quoteValues() };
+  for (const name of fields) payload[name] = payload[name].trim();
   if (!payload.site) {
     message("form-error", "Enter an SP number or site address.");
     input("site").focus();

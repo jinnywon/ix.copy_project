@@ -46,16 +46,16 @@ export function createWorkbook(ExcelJS, source, team, from, to) {
   }
 
   sheet("Quote", ["Team","Site","Quote no.","Request no.","Status","Service","Type","Sub manager","Contact","Strata company",
-    "Strata manager","Strata email","Received","Due","Sent","Approved","Description"],
-    [10,36,19,19,16,26,22,22,25,28,23,34,16,16,16,16,60],
-    quotes.map(q => [q.team,q.site,q.number,q.request_number,q.approved ? "Approved" : q.sent_date ? "Sent" : "Registered",
+    "Strata manager","Strata email","Received","Due","Sent","Approved","Description","Team Force (TF)"],
+    [10,36,19,19,16,26,22,22,25,28,23,34,16,16,16,16,60,19],
+    quotes.map(q => [q.team,q.site,q.number,q.request_number,q.approved ? "Approved" : q.sent_date ? "Sent" : "Requested",
       q.service,q.kind,q.manager,q.contact,q.strata_company,q.strata_manager,q.strata_email,date(q.received_date),
-      date(q.due_date),date(q.sent_date),date(q.approved_date),q.description]), {}, "Received   ·   " + range);
-  sheet("Termination", ["Team","Site","Quote no.","Service","Requested","Ended","Status","Note"],
-    [10,36,20,26,16,16,25,54], terms.map(t => [t.team,t.site,numbers.get(t.quote_id) || "",t.service,
-      date(t.requested_date),date(t.ended_date),t.ended_date ? "End date recorded" : t.requested_date ? "Awaiting end date" : "Dates pending",t.note]), {}, "Requested   ·   " + range);
-  sheet("Refund", ["Team","Site","Refund date","Amount (AUD)","Note"], [10,36,17,20,56],
-    refunds.map(r => [r.team,r.site,date(r.refund_date),dollars(r.amount_cents),r.note]), {4:aud}, "Refund date   ·   " + range);
+      date(q.due_date),date(q.sent_date),date(q.approved_date),q.description,q.team_force ? "Yes" : "No"]), {}, "Received   ·   " + range);
+  sheet("Termination", ["Team","Site","Quote no.","Service","Requested","Ended","Status","Note","Sub manager"],
+    [10,36,20,26,16,16,25,54,22], terms.map(t => [t.team,t.site,numbers.get(t.quote_id) || "",t.service,
+      date(t.requested_date),date(t.ended_date),t.ended_date ? "End date recorded" : t.requested_date ? "Awaiting end date" : "Dates pending",t.note,t.manager || t.linked_manager]), {}, "Requested   ·   " + range);
+  sheet("Refund", ["Team","Site","Refund date","Amount (AUD)","Note","Sub manager"], [10,36,17,20,56,22],
+    refunds.map(r => [r.team,r.site,date(r.refund_date),dollars(r.amount_cents),r.note,r.manager]), {4:aud}, "Refund date   ·   " + range);
   return book;
 }
 

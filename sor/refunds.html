@@ -7,7 +7,7 @@
     <section class="panel" aria-labelledby="refunds-list-title">
       <div class="list-head"><div><h2 id="refunds-list-title">Refunds</h2><span class="count" id="refunds-count">0</span></div>
         <button id="refunds-reload" class="quiet" type="button">Refresh</button></div>
-      <label class="find-register">Search refunds <kbd>Ctrl + F</kbd><input id="refunds-query" data-find type="search" placeholder="Site, amount, date or notes"></label>
+      <label class="find-register">Search refunds <kbd>Ctrl + F</kbd><input id="refunds-query" data-find type="search" placeholder="Site, sub manager, amount, date or notes"></label>
       <p id="refunds-error" role="alert" class="error" hidden></p>
       <div id="refunds-table-area" class="table-area" hidden>
         <table><thead><tr><th scope="col">Team</th><th scope="col">Site</th><th scope="col">Date processed</th><th scope="col">Refund amount (AUD)</th><th scope="col"><span class="sr">Edit</span></th></tr></thead><tbody id="refunds-list"></tbody></table>
@@ -23,6 +23,7 @@
         <div class="section-name"><h3>Refund details</h3><button type="button" class="quiet" id="refunds-sample">Use example</button></div>
         <div class="grid">
           <label>Team <span class="required">*</span><select name="team" required><option value="">Select team</option><option>S1</option><option>S2</option><option>S3</option><option>S4</option><option>S5</option></select></label>
+          <label>Sub manager<select name="manager"></select></label>
           <label class="wide">SP number / site address <span class="required">*</span><input name="site" maxlength="300" required placeholder="SP number or site address"></label>
           <label>Date processed<input type="date" name="refund_date"></label>
           <label>Refund amount (AUD)<input name="amount" inputmode="decimal" placeholder="e.g. 120.50" aria-describedby="refunds-amount-help"></label>

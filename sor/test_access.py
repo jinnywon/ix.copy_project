@@ -129,6 +129,93 @@ class AccessTest(unittest.TestCase):
         self.send("jo", "terminations", term, 201)
         self.assertEqual(self.send("guest", "terminations")[0]["team"], "S5")
 
+    def test_termination_uses_only_same_team_link_unless_explicitly_assigned(self):
+        quote = self.send("jo", "quotes", dict(self.record("quotes", "S5"), manager="Jake"), 201)
+        term = self.record("terminations", "S5")
+        term.pop("manager")
+        saved = self.send("jo", "terminations", dict(term, quote_id=quote["id"]), 201)
+        self.assertEqual(saved["manager"], "")
+        self.assertEqual(self.send("guest", "terminations")[0]["linked_manager"], "Jake")
+        review = self.send("guest", "review")["terminations"]
+        self.assertEqual(review, [dict(team="S5", requested_date=term["requested_date"],
+                                       ended_date="", manager="Jake")])
+        path = "terminations/" + saved["id"]
+        saved = self.send("jo", path, dict(saved, manager="Jayden"), method="PUT")
+        self.assertEqual(self.send("guest", "review")["terminations"][0]["manager"], "Jayden")
+        self.send("jo", path, dict(saved, manager=""), method="PUT")
+        self.send("jo", "quotes/" + quote["id"], dict(quote, manager="Ad-hoc"), method="PUT")
+        self.assertEqual(self.send("guest", "review")["terminations"][0]["manager"], "Ad-hoc")
+        with self.db:
+            self.db.execute("UPDATE quotes SET team='S2', manager='Taylor'")
+        self.assertEqual(self.send("guest", "review")["terminations"][0]["manager"], "")
+        self.assertEqual(self.send("guest", "terminations")[0]["linked_manager"], "")
+
+    def test_register_manager_choices_old_clients_and_team_transfer(self):
+        for table in ("terminations", "refunds"):
+            with self.subTest(table=table):
+                draft = self.record(table, "S5")
+                self.send("jo", table, dict(draft, manager="Taylor"), 400)
+                saved = self.send("jo", table, dict(draft, manager="Jake"), 201)
+                path = table + "/" + saved["id"]
+                saved.pop("manager")
+                updated = self.send("jo", path, dict(saved, note="Updated"), method="PUT")
+                self.assertEqual(updated["manager"], "Jake")
+                report = self.send("guest", "review")[table][0]
+                self.assertEqual(report["manager"], "Jake")
+                self.assertFalse({"site", "note", "amount_cents"}.intersection(report))
+                self.send("jo", path, dict(updated, team="S2", manager="Jay"), 403, "PUT")
+                self.send("admin", path, dict(updated, team="S2"), 400, "PUT")
+                updated.pop("manager")
+                moved = self.send("admin", path, dict(updated, team="S2"), method="PUT")
+                self.assertEqual(moved["manager"], "")
+
+    def test_team_force_is_boolean_and_survives_edits_from_older_clients(self):
+        draft = dict(self.record("quotes", "S5"), manager="Jake", service="Tree services",
+                     request_number="QR00088")
+        for value in (1, "false", None):
+            self.send("jo", "quotes", dict(draft, team_force=value), 400)
+        saved = self.send("jo", "quotes", draft, 201)
+        self.assertIs(saved["team_force"], False)
+        path = "quotes/" + saved["id"]
+        checked = dict(saved, team_force=True)
+        self.send("kim", path, checked, 403, "PUT")
+        self.send("jo", path, checked, method="PUT")
+        self.send("jo", path, checked, 409, "PUT")
+        del draft["request_number"]
+        changed = self.send("jo", path, dict(draft, version=2, sent_date="2026-12-10"), method="PUT")
+        self.assertIs(changed["team_force"], True)
+        self.assertEqual(changed["request_number"], "QR00088")
+        app.initialize(self.server.db_path)
+        self.assertEqual(self.send("guest", "quotes"), [changed])
+        self.assertIs(self.send("jo", path, dict(changed, team_force=False), method="PUT")["team_force"], False)
+
+    def test_team_choices_and_reassignment(self):
+        draft = self.record("quotes", "S2")
+        for value in ("Both", "Cleaning + Gardening", "Cleaning & Gardening"):
+            self.send("kim", "quotes", dict(draft, service=value), 400)
+        self.send("kim", "quotes", dict(draft, manager="Jayden"), 400)
+        saved = self.send("kim", "quotes", dict(draft, manager="Jay", service="Handyman"), 201)
+        path = "quotes/" + saved["id"]
+        self.send("admin", path, dict(saved, team="S5"), 400, "PUT")
+        saved = self.send("admin", path, dict(saved, team="S4", manager="Justin & Jimmy",
+                                            service="Cleaning + Gardening"), method="PUT")
+        self.assertEqual((saved["manager"], saved["service"]), ("Justin & Jimmy", "Cleaning & Gardening"))
+        self.send("admin", path, dict(saved, team="S2", manager=""), 400, "PUT")
+        changed = self.send("admin", path, dict(saved, team="S2", manager="", service=""), method="PUT")
+        self.assertEqual(changed["manager"], "")
+
+    def test_preserve_unlisted_values_on_existing_quote_only(self):
+        saved = self.send("kim", "quotes", self.record("quotes", "S2"), 201)
+        with self.db:
+            self.db.execute("UPDATE quotes SET manager='Former', service='Both'")
+        old = self.send("kim", "quotes")[0]
+        path = "quotes/" + saved["id"]
+        saved = self.send("kim", path, dict(old, team_force=True), method="PUT")
+        self.assertEqual((saved["manager"], saved["service"]), ("Former", "Both"))
+        self.send("admin", path, dict(saved, team="S1"), 400, "PUT")
+        saved = self.send("kim", path, dict(saved, manager="Taylor", service="Cleaning"), method="PUT")
+        self.send("kim", path, dict(saved, service="Both"), 400, "PUT")
+
     def test_mail_resolution_and_earlier_date_require_both_teams(self):
         msg = dict(id="m", subject="New quote request", receivedDateTime="2026-12-09T00:00:00Z",
                    webLink="https://example.invalid/mail", body={"content":

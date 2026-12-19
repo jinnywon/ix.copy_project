@@ -1,9 +1,30 @@
 import { readOutlookCapture } from "./outlook-capture.js";
 import { readCaptureSite } from "./capture-site.js";
+import { parseChatQuote, parseClientQuotationRequest } from "./kakao-draft.js";
+import { serviceFromLines } from "./service-classifier.js";
 
 const readerURL = new URL("/sor/reader/", location.origin).href;
 const maxPages = 10;
 const maxPixels = 6_000_000;
+
+export function parseFileDraft(source) {
+  if (source.mailDraft) return source.mailDraft;
+  const text = source.documentText || source.parseText;
+  const client = parseClientQuotationRequest(text);
+  const draft = client ?? parseChatQuote(source.parseText);
+  // An ABN can precede the job on supplier forms. It ends a chat signature,
+  // but must not cut off the description in a structured PDF or scan.
+  if (!client && !draft.ambiguousSite && /^[ \t]*(?:job|quote)\s+description\b/im.test(text)) {
+    const scope = serviceFromLines(text.split("\n").map(line => line.trim().replace(/\s+/g, " ")));
+    draft.service = scope.service;
+    draft.serviceReview = scope.serviceReview;
+  }
+  if (source.imageSite && !draft.ambiguousRequest) {
+    draft.site = source.imageSite.site;
+    draft.ambiguousSite = Boolean(source.imageSite.ambiguousSite);
+  }
+  return draft;
+}
 
 async function fileType(file) {
   if (!file.size || file.size > 15 * 1024 * 1024) throw new Error("Choose a file between 1 byte and 15 MB.");

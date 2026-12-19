@@ -3,6 +3,7 @@
 if (window.self !== window.top) document.documentElement.classList.add("in-ix-tab");
 
 const byId = id => document.getElementById(id);
+const quoteOptions = JSON.parse(byId("form").dataset.options);
 const teams = ["ALL", "S1", "S2", "S3", "S4", "S5"];
 const sorUser = (() => {
   try { return JSON.parse(document.body.dataset.user); }
@@ -32,6 +33,19 @@ function setEditorAccess(form, readOnly) {
   form.classList.toggle("view-only", readOnly);
   form.querySelector('button[type="submit"]').hidden = readOnly;
   form.querySelector(".actions .secondary").textContent = readOnly ? "Close" : "Cancel";
+}
+
+// Terminations and refunds use the same per-team choices as the quote editor.
+function setRegisterManager(form, record, readOnly, linkedManager = "") {
+  const {team, manager} = form.elements;
+  const labels = [...(quoteOptions[team.value]?.manager ?? [])];
+  const previous = record?.manager || "";
+  if (record?.team === team.value && previous && !labels.includes(previous)) labels.push(previous);
+  const empty = !team.value ? "Select a team first" :
+    linkedManager ? "Linked quote · " + linkedManager : "Unassigned";
+  manager.replaceChildren(new Option(empty, ""), ...labels.map(label => new Option(label, label)));
+  manager.disabled = readOnly || !team.value;
+  manager.value = record?.team === team.value ? previous : "";
 }
 
 function showAccess(team, dashboard) {

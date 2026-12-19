@@ -21,7 +21,7 @@ function render() {
   const term = searchKey(query.value);
   const team = teamView();
   const visible = records.filter(r => (team === "ALL" || r.team === team) &&
-    matchesText(term, [...fields.map(key => r[key]), terminationStatus(r)]));
+    matchesText(term, [...fields.map(key => r[key]), r.manager || r.linked_manager, terminationStatus(r)]));
   byId("list-title").textContent = (team === "ALL" ? "All" : team) + " terminations";
   byId("count").textContent = String(visible.length);
   const fragment = document.createDocumentFragment();
@@ -29,6 +29,7 @@ function render() {
     const row = element("tr");
     row.dataset.terminationId = r.id;
     const site = element("td", r.site, "site");
+    if (r.manager || r.linked_manager) site.append(element("small", r.manager || r.linked_manager));
     if (r.quote_id) {
       const link = element("a", "View linked quote", "source-link");
       link.dataset.sheetLink = "";
@@ -96,6 +97,8 @@ function openEditor(record = null, quote = null) {
   }
   draft.readOnly = Boolean(record && !canEditTeam(record.team));
   setEditorAccess(form, draft.readOnly);
+  setRegisterManager(form, record, draft.readOnly, quote?.manager || record?.linked_manager);
+  field("team").onchange = () => setRegisterManager(form, record, draft.readOnly);
   if (draft.quote_id) {
     field("team").disabled = true;
     field("site").readOnly = true;
@@ -115,7 +118,7 @@ function closeEditor() {
 form.addEventListener("submit", async (event) => {
   event.preventDefault();
   if (saving || draft.readOnly) return;
-  const payload = { id: draft.id, quote_id: draft.quote_id };
+  const payload = { id: draft.id, quote_id: draft.quote_id, manager: field("manager").value };
   for (const name of fields) payload[name] = field(name).value.trim();
   if (!payload.site || !payload.service) {
     message("form-error", "Enter the site and the service that is ending.");

@@ -1,7 +1,11 @@
 """Extract one candidate from a mail thread and its documents without crossing source boundaries."""
+import json
 import re
 import unicodedata
 from dataclasses import dataclass
+from pathlib import Path
+
+from quote_options import COMBINED, canonical_service
 
 
 def key(text):
@@ -21,7 +25,8 @@ SIGNOFF = re.compile(
     r"^(?:(?:kind regards|best regards|warm regards|regards|cheers|thanks and regards|"
     r"yours sincerely|many thanks)\b|(?:thank you|thanks)[!., ]*$|--\s*$|"
     r"disclaimer\b|confidentiality notice\b|sent from my\b|ABN\s*[:#]?\s*\d|감사합니다)", re.I | re.M)
-FORWARD = re.compile(r"^(?:from|보낸 사람)\s*:", re.I | re.M)
+# Retain the sender field label, so a company name is never mistaken for work.
+FORWARD = re.compile(r"^(?=(?:from|보낸 사람)\s*:)", re.I | re.M)
 INTENT = re.compile(
     r"\b(?:quotes?|quotations?|rfq|pricing|estimates?)\b|견적|"
     r"\b(?:price|cost|rates?)\s+(?:for|of|to|on)\b|"
@@ -59,11 +64,20 @@ SCOPE_END = re.compile(
     r"^(?:job issued by|contact us|notes?\s*[:|~]|please note:\nquotations must|all invoices|"
     r"work health|operational protocols|Q\.?R\.? issued by|site contact\s*[-:]|"
     r"[-_]{4,}|(?:[A-Z .'-]+\s+)?direct:)", re.I | re.M)
-CLEANING = re.compile(r"\b(?:cleaning|pressure clean(?:ing)?|deep clean|cp clean|carpet clean|"
-                      r"pressure wash(?:ing)?|clean (?:the|our|common)|bin washing)\b|청소|클리닝", re.I)
-GARDEN = re.compile(r"\b(?:gardening|garden (?:maintenance|& plants)|mowing|tree (?:works?|removal|pruning|trimming)|"
-                    r"hedge trimming|lawn (?:care|maintenance)|landscaping)\b|조경|가드닝|정원", re.I)
 DESCRIPTION = r"description|scope of work|scope|work description|작업\s*내용"
+
+
+def pattern(parts):
+    # Match JavaScript word boundaries, including English labels next to Hangul.
+    return re.compile("|".join(parts), re.I | re.ASCII)
+
+
+RULES = json.loads(Path(__file__).with_name("service-rules.json").read_text(encoding="utf8"))
+SERVICES = {name: pattern(parts) for name, parts in RULES["services"].items()}
+UNCERTAIN = pattern(RULES["uncertain"])
+METADATA = pattern(RULES["metadata"])
+SERVICE_ADDRESS = pattern(RULES["address"])
+SERVICE_LABEL = re.compile(r"^(?:서비스|작업\s*종류|service)\s*:\s*", re.I)
 
 
 def street_key(value):
@@ -118,15 +132,28 @@ def site_values(text, document=False):
 
 
 def service_name(text):
-    cleaning = CLEANING.search(text)
-    garden = GARDEN.search(text)
-    if cleaning and garden:
-        return "Cleaning + Gardening"
-    if garden:
-        return "Gardening"
-    if cleaning:
-        return "Cleaning"
-    return ""
+    """Return an empty string for no evidence, None for a required human decision."""
+    found = set()
+    for line in text.splitlines():
+        line = re.sub(r"[-‐‑–—\s]+", " ", SERVICE_ADDRESS.sub(" ", line)).strip()
+        if not line or METADATA.search(line):
+            continue
+        value, labelled = SERVICE_LABEL.subn("", line)
+        if labelled and value.casefold() == "both":
+            found.update(("Cleaning", "Gardening"))
+            continue
+        hits = {name for name, regex in SERVICES.items() if regex.search(value)}
+        if value.casefold() in ("garden", "garden & plants"):
+            hits.add("Gardening")
+        if not hits and not labelled:
+            continue
+        if not hits or UNCERTAIN.search(value) or ("?" in value and not INTENT.search(value)
+                and not re.search(r"요청|could|would|please|can you", value, re.I)):
+            return None
+        found.update(hits)
+    if found == {"Cleaning", "Gardening"}:
+        return COMBINED
+    return next(iter(found), "") if len(found) <= 1 else None
 
 
 @dataclass
@@ -211,7 +238,7 @@ def extract_request(subject, body, files, issues, team, domain):
 
     plans, addresses, refs, services, scopes = [], [], [], [], []
     explicit = labels(mail, DESCRIPTION)
-    uncertain_site = False
+    uncertain_site = uncertain_service = False
     for source in sources:
         content = source.text
         form = request_scope(content)
@@ -221,8 +248,10 @@ def extract_request(subject, body, files, issues, team, domain):
             layout = source.layout
             if layout.get("ambiguousSite") or layout.get("needsMailCrop"):
                 uncertain_site = True
+            if layout.get("serviceReview"):
+                uncertain_service = True
             if layout.get("service"):
-                services.append(layout["service"])
+                services.append(canonical_service(layout["service"]))
             site = re.sub(r"^Plan ", "SP ", layout.get("site") or "")
             plans.extend(PLAN.findall(site))
             address = PLAN.sub("", site).strip(" ()")
@@ -247,13 +276,18 @@ def extract_request(subject, body, files, issues, team, domain):
             explicit.extend(labels(content, DESCRIPTION))
         if form:
             scopes.append(form)
-        labelled = labels(content, r"service|서비스")
-        if labelled:
-            services.extend(service_name(value) or value for value in labelled)
-        else:
-            service = service_name(form or content)
-            if service:
-                services.append(service)
+        # Check the title and labelled service against the description, even if
+        # the form has a separate supplier / contact block before the job.
+        scope = form or content
+        if form:
+            titles = labels(content, r"(?:job )?title|subject")
+            stated = [line for line in content.splitlines() if SERVICE_LABEL.match(line)]
+            scope = "\n".join([*titles, *stated, form])
+        service = service_name(scope)
+        if service is None:
+            uncertain_service = True
+        elif service:
+            services.append(service)
 
     plans, refs = unique(plans), unique(refs)
     streets = {street_key(address) for address in addresses}
@@ -267,13 +301,15 @@ def extract_request(subject, body, files, issues, team, domain):
     if len(refs) > 1:
         reasons.append("외부 요청번호가 여러 개입니다.")
     services = unique(services)
+    if uncertain_service:
+        reasons.append("여러 서비스나 작업 제외 조건이 있습니다. 서비스 항목을 직접 확인해 주세요.")
     if len(services) > 1:
         reasons.append("본문과 첨부 또는 여러 작업의 서비스가 다릅니다.")
     descriptions = unique([*explicit, *scopes]) or unique(
         description for source in sources for description in plain_description(source.text))
     if len(descriptions) > 1:
         reasons.append("여러 작업 설명을 비교해 주세요.")
-    draft = dict(site=site, service=services[0] if len(services) == 1 else "",
+    draft = dict(site=site, service=services[0] if len(services) == 1 and not uncertain_service else "",
                  description=descriptions[0] if len(descriptions) == 1 else "",
                  request_number=refs[0] if len(refs) == 1 else "")
     if not all(draft[k] for k in ("site", "service", "description")):

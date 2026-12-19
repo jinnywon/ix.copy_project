@@ -1,0 +1,42 @@
+{
+  "services": {
+    "Cleaning": [
+      "\\b(?:cleaning|pressure clean|deep clean|cp clean|carpet clean|pressure wash(?:ing)?|clean (?:the|our|common)|bin washing)\\b",
+      "청소|클리닝"
+    ],
+    "Gardening": [
+      "\\b(?:gardening|garden (?:maintenance|(?:&|and) plants)|mowing|hedge trimming|lawn (?:care|maintenance)|landscaping)\\b",
+      "조경|가드닝|정원(?!\\s*(?:나무|수목|내 나무))"
+    ],
+    "Handyman": [
+      "\\b(?:handy ?(?:man|men|person)|(?:minor|small|general|odd) repairs?|odd jobs?)\\b",
+      "\\b(?:repair(?:ing)?|fix(?:ing)?|replac(?:e|ing)) (?:the |an? )?(?:(?:broken|damaged|loose|faulty|front|back|entry|side) ){0,3}(?:(?:door|gate|window) )?(?:doors?|gates?|locks?|latches|latch|hinges?|handles?|handrails?|fences?|mailboxes|mailbox)\\b",
+      "\\b(?:door|gate|lock|latch|hinge|handle|handrail|fence|mailbox) (?:repairs?|replacement)\\b",
+      "핸디\\s*(?:맨|만)|잔수리|(?:간단한?|소규모|경미한?)\\s*(?:수리|보수)|(?:문손잡이|문고리|손잡이|경첩|출입문|문짝|우편함|펜스|휀스|난간|대문|도어락|게이트)\\s*(?:수리|보수|교체|수선)"
+    ],
+    "Hard rubbish": [
+      "\\b(?:(?:hard|bulk|bulky|oversized|large) (?:household )?(?:rubbish|waste|trash|junk)|bulky items?|(?:illegally )?dumped (?:rubbish|furniture|mattress(?:es)?|items?|waste))\\b",
+      "\\b(?:rubbish removal|(?:junk|furniture|mattress|white goods|bulky item) (?:removal|collection|disposal|pick ?up))\\b",
+      "\\b(?:remove|collect|pick ?up|dispose of|clear away|removal of) (?:the |an? |some )?(?:(?:old|unwanted|abandoned|dumped|broken|large|bulky) ){0,2}(?:furniture|mattress(?:es)?|sofas?|couches|couch|white goods|fridges?|washing machines?|junk(?! mail))\\b",
+      "대형\\s*(?:생활\\s*)?(?:폐기물|쓰레기|폐가구)|폐\\s*(?:가구|가전)|(?:가구|매트리스|소파|쇼파|냉장고|세탁기)\\s*(?:수거|폐기|처리|철거)|하드\\s*(?:러비시|러비쉬|래비쉬|라비쉬)"
+    ],
+    "Tree services": [
+      "\\b(?:trees? (?:services?|works?|removals?|pruning|trimming|lopping|cutting|felling|maintenance|surgery|reduction)|arborists?|arboricultural works?|stump (?:grinding|removal)|crown (?:reduction|lifting|thinning))\\b",
+      "\\b(?:prun(?:e|ing)|trim(?:ming)?|lop(?:ping)?|remov(?:e|al|ing)|cut(?:ting)?(?: down| back)?|fell(?:ing)?) (?:of )?(?:the |an? |some |these )?(?:(?:dead|fallen|overhanging|large|dangerous|damaged|palm|gum|fig|pine|mature|tall) ){0,3}(?:trees?|branches|limbs?|stumps?)\\b",
+      "\\b(?:branch (?:removal|trimming|pruning)|reduce the crown of the tree)\\b",
+      "^(?:수목|트리|tree)$",
+      "수목\\s*(?:작업|관리|서비스|전지|전정|제거|가지치기|정리|벌목|견적)|(?:나무|고사목|가로수|야자수)\\s*(?:제거|전정|전지|가지\\s*치기|벌목|자르기|절단|정리|작업)|가지\\s*치기|벌목|전지\\s*작업|나뭇?가지\\s*(?:제거|절단|정리|치기)|그루터기\\s*제거|트리\\s*(?:서비스|작업|로핑)"
+    ]
+  },
+  "uncertain": [
+    "\\b(?:not|no(?!\\.?\\s*[:#]?\\s*\\d)|none|except|cancel\\w*|or|maybe|exclud\\w*|without|previous|optional|unsure|tbc|tbd|unknown|unnecessary|declined|withdrawn|don['’]t|isn['’]t|won['’]t)\\b",
+    "제외|취소|아니|아닌|아님|말고|미정|또는|혹은|불필요|필요\\s*없|기존|보류|불확실|확인\\s*필요|하지\\s*않"
+  ],
+  "metadata": [
+    "^(?:from|to|cc|bcc|sent|보낸 사람|받는 사람|보낸 날짜|(?:strata )?(?:manager|company)|(?:site |job |building |work |postal |billing |invoice )?address|site|현장(?:명|\\s*주소)?|주소|supplier|contractor(?: name)?|contact(?: name)?|e?mail|phone|job issued by|issued (?:to|by))\\s*:",
+    "\\b(?:pty\\.? ltd|abn\\s*[:#]?\\s*\\d)\\b"
+  ],
+  "address": [
+    "\\b\\d{1,5}[a-z]?(?:[-/]\\d{1,5}[a-z]?)*\\s+(?:[a-z][a-z.'’]*\\s+){1,6}?(?:street|st|road|rd|avenue|ave|way|drive|dr|lane|ln|court|ct|place|pl|parade|pde|crescent|cres|terrace|tce|boulevard|blvd|highway|hwy|circuit|cct|close|cl)\\b"
+  ]
+}

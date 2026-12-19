@@ -21,8 +21,9 @@
     <details class="report-rules">
       <summary>Preliminary figures · how records are counted</summary>
       <p>Each saved row counts once for each event. Shared quotes or resends may count more than once. Repeated numbers are flagged within the same team. No rows are merged.</p>
-      <p>Received, sent and approved use their own dates. Approval also requires the approval box. Win rate divides approvals by sends in the selected period and can exceed 100% when older requests are approved. A dash means no sends.</p>
+      <p>Received, sent and approved use their own dates. Approval also requires the approval box. Win rate divides approvals by sends in the selected period. It can exceed 100% when approved quotes have no sent date or were sent in another period. A dash means no sends.</p>
       <p>Terminations use the request date. Actual ends and processed refunds are separate counts. Neither reduces approvals. Events without a date are excluded.</p>
+      <p>Sub manager totals use the name on the record. A termination without its own name uses the linked quote's current sub manager within the same team. Unassigned records still count towards the team total.</p>
     </details>
     <div id="report-checks"></div>
     <div id="report-tables"></div>

@@ -29,6 +29,20 @@ class MailIntakeTest(unittest.TestCase):
     def items(self):
         return self.db.execute("SELECT * FROM mail_items ORDER BY id").fetchall()
 
+    def test_team_two_requires_review_of_combined_service(self):
+        self.add("S2", self.message("mixed", service="Cleaning and Gardening"))
+        item, = self.items()
+        self.assertEqual(item["status"], "review")
+        self.assertIn("S2", " ".join(json.loads(item["reasons"])))
+        self.assertIsNone(self.db.execute("SELECT id FROM quotes").fetchone())
+        self.add("S5", self.message("mixed", service="Cleaning and Gardening"))
+        quote, = self.db.execute("SELECT * FROM quotes").fetchall()
+        self.assertEqual((quote["team"], quote["service"], quote["team_force"]), ("S5", "Cleaning & Gardening", 0))
+        with self.db:
+            self.db.execute("UPDATE quotes SET service='Cleaning + Gardening'")
+        self.add("S5", self.message("resent", service="Cleaning & Gardening"))
+        self.assertEqual(self.items()[-1]["candidate"], quote["id"])
+
     def test_repeat_cross_team_and_new_work(self):
         self.add("S3",self.message("a"))
         self.add("S3",self.message("a"))

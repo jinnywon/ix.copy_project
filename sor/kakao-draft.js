@@ -1,4 +1,4 @@
-"use strict";
+import { serviceFromLines } from "./service-classifier.js";
 
 const contactLabels = {
   internal: /(?:internal|sub)[ -]?(?:manager|contact|team|company|email)(?:\s+(?:name|email))?|(?:내부|서브)\s*(?:팀|담당자?|매니저)(?:\s*(?:이메일|메일|이름))?/i,
@@ -49,11 +49,11 @@ function readChatContact(line, contacts, uncertain, allowBareEmail) {
 
 // One pasted request produces one editable draft. Only explicit request dates
 // can become a received date; chat timestamps and work schedules are separate.
-function parseChatQuote(text) {
+export function parseChatQuote(text) {
   const codes = new Map();
   const numbers = new Set();
   const addresses = new Set();
-  const services = new Set();
+  const serviceLines = [];
   const dates = new Set();
   const contacts = { strata_company: new Set(), strata_manager: new Set(), strata_email: new Set() };
   const sp = /\bSP[\s#-]*(?:DEMO[- ])?\d+\b/i;
@@ -100,8 +100,7 @@ function parseChatQuote(text) {
       // Ignore service-like words in a site name or chat sender's name.
       if (!statedSite) {
         const request = line.replace(/^\s*SP[\s#-]*(?:DEMO[- ])?\d+\s*(?:\([^)]*\))?\s*/i, "");
-        const service = chatService(request);
-        if (service !== null) services.add(service);
+        if (!street.test(request)) serviceLines.push(request);
       }
       const received = chatRequestDate(line);
       if (received !== null) dates.add(received);
@@ -116,26 +115,9 @@ function parseChatQuote(text) {
   const code = [...codes.values()][0] || "";
   const address = only(addresses);
   const site = code && address ? code + " (" + address + ")" : code || address;
-  return { site: site.length <= 300 ? site : "", number: only(numbers, 80), service: only(services), received_date: only(dates),
+  return { site: site.length <= 300 ? site : "", number: only(numbers, 80), ...serviceFromLines(serviceLines), received_date: only(dates),
     strata_company: only(contacts.strata_company, 250), strata_manager: only(contacts.strata_manager, 120),
     strata_email: only(contacts.strata_email, 254) };
-}
-
-function chatService(line) {
-  const label = /^(?:서비스|작업\s*종류|service)\s*:\s*/i;
-  const subject = line.replace(label, "");
-  if (label.test(line) && /^both$/i.test(subject)) return "Cleaning + Gardening";
-  const cleaning = /청소|클리닝|\bcleaning\b/i;
-  const gardening = /정원(?:\s*관리)?|가드닝|조경|\bgardening\b/i;
-  const clean = cleaning.test(subject);
-  const garden = gardening.test(subject);
-  if (!clean && !garden) return label.test(line) ? "" : null;
-  if (/제외|취소|아니|아닌|말고|미정|또는|혹은|불필요|기존|\b(?:not|no|except|cancel\w*|or|maybe|excluding|previous)\b/i.test(subject)) return "";
-  if (subject.includes("?") && !/견적|quote|quotation/i.test(subject)) return "";
-  if (!label.test(line) && !/견적|quote|quotation/i.test(subject) &&
-      !/^(?:청소|클리닝|정원(?:\s*관리)?|조경|가드닝|cleaning|gardening)$/i.test(subject)) return null;
-  if (clean && garden) return "Cleaning + Gardening";
-  return clean ? "Cleaning" : "Gardening";
 }
 
 function chatRequestDate(line) {
@@ -163,7 +145,7 @@ function parseQuoteDate(value) {
 
 // In a client request the issuer, recipient and site contact occupy different
 // columns. Read the labelled site and request fields, keeping the other roles separate.
-function parseClientQuotationRequest(text) {
+export function parseClientQuotationRequest(text) {
   if (!text || !/client quotation request|this is a request for a quotation only/i.test(text)) return null;
   if (!/Q\.?\s*R\.?\s*(?:No\b|Issue Date)|Client Address and Contact Details/i.test(text)) return null;
   const body = text.normalize("NFKC").replace(/[^\S\n]+/g, " ");
@@ -183,16 +165,13 @@ function parseClientQuotationRequest(text) {
   if (addresses.size > 1) return { ambiguousSite: true };
   const plan = single(plans), address = single(addresses);
   const site = plan ? "SP " + plan + (address ? " (" + address + ")" : "") : address;
-  const headings = values(/This is a Request for a Quotation only\s*\n[ \t]*([^\n]+)/gi);
-  const heading = single(headings);
-  let service = "";
-  if (/^(?:garden maintenance|garden(?:ing)?(?:\s*(?:&|and)\s*plants)?)$/i.test(heading)) service = "Gardening";
-  if (/^(?:(?:carpet|common (?:area|property)) )?cleaning$/i.test(heading)) service = "Cleaning";
+  const scope = body.match(/This is a Request for a Quotation only[\s\S]*/i)?.[0] ?? "";
+  const lines = requestBodyLines(scope).split("\n").map(line => line.trim());
   return {
-    site: site.length <= 300 ? site : "", service, request_number: single(numbers),
+    site: site.length <= 300 ? site : "", ...serviceFromLines(lines), request_number: single(numbers),
   };
 }
 
 function requestBodyLines(text) {
-  return text.split(/^(?:kind regards|best regards|regards|cheers|warm regards|thanks and regards|--|ABN\s*[:#]?\s*\d)[^\n]*$/im, 1)[0];
+  return text.split(/^[ \t]*(?:(?:kind regards|best regards|regards|cheers|warm regards|thanks and regards|yours sincerely)\b|감사합니다|(?:thank you|thanks)[!., ]*$|--|ABN\s*[:#]?\s*\d)[^\n]*$/im, 1)[0];
 }

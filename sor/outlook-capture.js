@@ -1,4 +1,5 @@
 import { streetAddress, subjectSite } from "./capture-site.js";
+import { serviceFromLines } from "./service-classifier.js";
 
 const mailPrefix = /^(?:fw|fwd|re):$/i;
 const headerLabel = /^(?:from|sent|to|subject):$/i;
@@ -53,7 +54,7 @@ function messageRows(words) {
 }
 
 function parseMailDetails(lines, rows) {
-  const plans = new Set(), addresses = new Set(), services = new Set();
+  const plans = new Set(), addresses = new Set();
   const titleSite = subjectSite(lines);
   const subjectReferences = new Set();
   const trustedLines = new Set(lines);
@@ -92,11 +93,6 @@ function parseMailDetails(lines, rows) {
       const street = streetAddress(address[1]);
       if (street) addresses.add(street);
     }
-    // Use a service in a request title, never a signature or another message.
-    if ((subject || /^Title\s*:/i.test(line)) && !/\b(?:not|no|except|excluding|cancelled|or)\b/i.test(line)) {
-      if (/\bcleaning\b/i.test(line)) services.add("Cleaning");
-      if (/\b(?:gardening|garden (?:maintenance|& plants))\b/i.test(line)) services.add("Gardening");
-    }
   }
   // At small sizes OCR may confuse "l" and "I" in the table label. Only use
   // that row if its legible number is repeated in a trusted message subject.
@@ -118,7 +114,7 @@ function parseMailDetails(lines, rows) {
   const site = plan ? (strataPlan ? "SP " : "Plan ") + plan + (address ? " (" + address + ")" : "") : address || "";
   // A pipe-delimited subject can contain the complete site for that plan.
   return { site: address ? (site.length <= 300 ? site : "") : titleSite.site || site,
-    service: services.size === 1 ? [...services][0] : "" };
+    ...serviceFromLines(lines) };
 }
 
 export function readOutlookCapture(lines, width, height) {

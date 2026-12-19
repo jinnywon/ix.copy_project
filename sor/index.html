@@ -7,7 +7,6 @@
   <link rel="icon" href="data:,">
   <link rel="stylesheet" href="/sor/app.css">
   <script src="/sor/common.js" defer></script>
-  <script src="/sor/kakao-draft.js" defer></script>
   <script src="/sor/app.js" defer></script>
   <script src="/sor/mail-review.js" defer></script>
   <script type="module" src="/sor/terminations.js"></script>
@@ -93,7 +92,7 @@
       <p id="export-error" role="alert" class="error" hidden></p>
       <form id="quote-filters" role="search" aria-label="Filter quotes">
         <label>Search quotes <kbd>Ctrl + F</kbd><input type="search" data-find name="query" placeholder="Site, number, manager, service or date"></label>
-        <label><span id="quote-status-label">Status</span><select name="status" aria-labelledby="quote-status-label"><option value="">All statuses</option><option>Registered</option><option>Sent</option><option>Approved</option></select></label>
+        <label><span id="quote-status-label">Status</span><select name="status" aria-labelledby="quote-status-label"><option value="">All statuses</option><option>Requested</option><option>Sent</option><option>Approved</option></select></label>
         <label>Received from<input type="date" name="from"></label>
         <label>Received to<input type="date" name="to" aria-describedby="range-error"></label>
         <button id="clear-filters" type="button" class="quiet">Clear filters</button>
@@ -106,14 +105,15 @@
         <button id="next-page" type="button" class="edit">Next</button>
       </nav>
       <div id="table-area" class="table-area" hidden>
-        <table><thead><tr><th scope="col">Team</th><th scope="col">Site / quote no.</th><th scope="col">Service</th><th scope="col">Sub manager</th><th scope="col">Date received</th><th scope="col">Date sent</th><th scope="col">Date approved</th><th scope="col">Status</th><th scope="col"><span class="sr">Edit</span></th></tr></thead><tbody id="list"></tbody></table>
+        <table><thead><tr><th scope="col">Team</th><th scope="col">Site / quote no.</th><th scope="col" title="Also requested from Team Force">TF</th><th scope="col">Service</th><th scope="col">Sub manager</th><th scope="col">Date received</th><th scope="col">Date sent</th><th scope="col">Date approved</th><th scope="col">Status</th><th scope="col"><span class="sr">Edit</span></th></tr></thead><tbody id="list"></tbody></table>
       </div>
       <div class="empty" id="empty"><span class="empty-icon" aria-hidden="true">≡</span><h3 id="empty-title">Loading records…</h3><p id="empty-text"></p></div>
     </section>
     <footer><span>SOR · Quote register</span><span>Saved on this computer</span></footer>
     <div class="sr" id="notice" role="status" aria-live="polite"></div>
   <dialog id="editor" aria-labelledby="edit-title">
-    <form id="form">
+    <form id="form" data-options="__SOR_QUOTE_OPTIONS__">
+      <input type="hidden" name="request_number">
       <div class="dialog-title"><div><h2 id="edit-title">New quote</h2></div><button type="button" class="close" id="close" aria-label="Close">×</button></div>
       <div class="form-body">
         <div class="linked-info" id="chat-review" hidden>
@@ -131,12 +131,12 @@
         <div class="grid">
           <label>Team <span class="required">*</span><select name="team" required><option value="">Select team</option><option>S1</option><option>S2</option><option>S3</option><option>S4</option><option>S5</option></select></label>
           <label>Quote number<input name="number" maxlength="80" placeholder="Optional"></label>
-          <label>External request number<input name="request_number" maxlength="80"></label>
-          <label class="wide">SP number / site address <span class="required">*</span><input name="site" maxlength="300" required placeholder="SP number or site address"></label>
-          <label>Sub manager<input name="manager" list="managers" maxlength="100" placeholder="Select or enter a name"></label>
+          <label class="tf-option"><input type="checkbox" name="team_force"> Also requested from Team Force (TF)</label>
           <label>Quote type<input name="kind" list="kinds" maxlength="100" placeholder="Select or enter a value"></label>
+          <label class="wide">SP number / site address <span class="required">*</span><input name="site" maxlength="300" required placeholder="SP number or site address"></label>
+          <label>Sub manager<select name="manager" aria-describedby="manager-hint"></select><small id="manager-hint" role="status" hidden></small></label>
+          <label>Service<select name="service" aria-describedby="service-hint"></select><small id="service-hint" role="status" hidden></small></label>
           <label class="wide">Work description<textarea name="description" maxlength="4000"></textarea></label>
-          <label>Service<input name="service" list="services" maxlength="150" placeholder="Select or enter a value"></label>
         </div>
         <h3 class="section-name dates-heading">Strata contact</h3>
         <div class="grid">
@@ -163,9 +163,7 @@
       </div>
     </form>
   </dialog>
-  <datalist id="managers"><option value="Demo manager A"><option value="Demo manager B"></datalist>
   <datalist id="kinds"><option value="Regular"><option value="Reg One off"><option value="Non-Reg One off"></datalist>
-  <datalist id="services"><option value="Cleaning"><option value="Gardening"><option value="Cleaning + Gardening"></datalist>
     </section>
     <!-- terminations -->
     <!-- refunds -->

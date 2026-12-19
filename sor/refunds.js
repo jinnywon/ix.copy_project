@@ -27,7 +27,7 @@ function render() {
   const term = searchKey(query.value.replace(/[$,]/g, ""));
   const team = teamView();
   const visible = refunds.filter(row => (team === "ALL" || row.team === team) &&
-    matchesText(term, [row.team, row.site, row.note, row.refund_date,
+    matchesText(term, [row.team, row.site, row.note, row.refund_date, row.manager,
       row.amount_cents === null ? "Not entered" : (row.amount_cents / 100).toFixed(2)]));
   byId("list-title").textContent = (team === "ALL" ? "All" : team) + " refunds";
   byId("count").textContent = String(visible.length);
@@ -42,7 +42,9 @@ function render() {
     edit.addEventListener("click", () => openEditor(refund));
     const actions = element("td");
     actions.append(edit);
-    row.append(element("td", refund.team), element("td", refund.site, "site"),
+    const site = element("td", refund.site, "site");
+    if (refund.manager) site.append(element("small", refund.manager));
+    row.append(element("td", refund.team), site,
       element("td", refund.refund_date || "—"), element("td", amount), actions);
     fragment.append(row);
   }
@@ -85,6 +87,8 @@ function openEditor(record = null) {
   editing = record || { id: crypto.randomUUID() };
   const readOnly = Boolean(record && !canEditTeam(record.team));
   setEditorAccess(form, readOnly);
+  setRegisterManager(form, record, readOnly);
+  field("team").onchange = () => setRegisterManager(form, record, readOnly);
   byId("sample").hidden = Boolean(record);
   byId("edit-title").textContent = readOnly ? "View refund" : record ? "Edit refund" : "New refund";
   byId("save").textContent = record ? "Save changes" : "Save";
@@ -100,7 +104,7 @@ form.addEventListener("submit", async event => {
   message("form-error", "");
   try {
     const payload = { id: editing.id, currency: "AUD", amount_cents: readCents(field("amount").value) };
-    for (const name of ["team", "site", "refund_date", "note"]) payload[name] = field(name).value.trim();
+    for (const name of ["team", "site", "manager", "refund_date", "note"]) payload[name] = field(name).value.trim();
     const isNew = editing.version === undefined;
     if (!isNew) payload.version = editing.version;
     const saved = await api(isNew ? "/api/refunds" : "/api/refunds/" + editing.id, {

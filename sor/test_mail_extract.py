@@ -22,13 +22,60 @@ def doc(text, **page):
 
 
 class ExtractionTest(unittest.TestCase):
+    def test_specialist_services_from_unlabelled_requests(self):
+        for name, requests in [
+            ("Handyman", ["Handyman services", "minor repairs", "fix the broken door handle", "핸디맨", "문고리 교체"]),
+            ("Hard rubbish", ["hard rubbish collection", "bulky waste", "remove an old mattress", "대형 쓰레기 수거"]),
+            ("Tree services", ["tree works outside U3", "tree removal", "trim the trees", "tree pruning",
+                               "stump grinding", "arborist services", "가지치기", "수목 작업"]),
+        ]:
+            for work in requests:
+                with self.subTest(work=work):
+                    draft, reasons = extract("RFQ | SP 232", f"Please quote for {work}.")
+                    self.assertEqual((draft["service"], reasons), (name, []))
+
+    def test_form_and_capture_choose_job_over_headers(self):
+        for title, job, expected in [
+            ("Tree works", "Please reduce the crown of the tree.", "Tree services"),
+            ("Handyman", "Replace the broken gate hinge.", "Handyman"),
+            ("Hard rubbish", "Dispose of the old furniture.", "Hard rubbish"),
+        ]:
+            file = doc("Supplier: Example Cleaning\nJob Title: " + title +
+                       "\nJob Description:\n" + job + "\nJob Issued By: Example Gardening",
+                       ocr=True, layout={"site": "SP 234 (2 Tree Services Road)"}, confidence=95)
+            draft, reasons = extract("FW: Quote request", "Please see attached.", [file])
+            self.assertEqual((draft["service"], reasons), (expected, []))
+
+    def test_service_conflicts_or_exclusions_require_manual_review(self):
+        for work in ["No tree removal", "handyman or hard rubbish", "Tree removal and gardening",
+                     "Cleaning\nTree pruning", "대형폐기물 수거 취소", "핸디맨 제외", "Tree services not required",
+                     "Service: Handyman\nDescription: Hard rubbish removal"]:
+            with self.subTest(work=work):
+                draft, reasons = extract("RFQ SP 214", work, [doc("Job Description: Tree services")])
+                self.assertEqual(draft["service"], "")
+                self.assertTrue(reasons)
+        draft, reasons = extract("RFQ SP 214", "See attached.", [
+            doc("Job Description: Tree services", layout={"site": "SP 214", "serviceReview": True})])
+        self.assertEqual(draft["service"], "")
+        self.assertTrue(reasons)
+
+    def test_no_trade_from_addresses_contacts_or_generic_maintenance(self):
+        draft, reasons = extract("RFQ SP 241 (12 Handyman Road)", "From: Tree Services\n"
+                                 "Please quote for cleaning.\nRegards,\nHard Rubbish")
+        self.assertEqual((draft["service"], reasons), ("Cleaning", []))
+        for text in ["Common area maintenance", "Tree at the entrance", "Bin service", "Repairs",
+                     "weekly rubbish collection", "remove junk mail"]:
+            draft, reasons = extract("RFQ SP 241", "Please quote for " + text)
+            self.assertEqual(draft["service"], "")
+            self.assertTrue(reasons)
+
     def test_natural_requests(self):
         for text, service in [
             ("Could you send us your price for monthly cleaning at SP 123?", "Cleaning"),
             ("Please provide an estimate for hedge trimming at SP 123.", "Gardening"),
             ("How much would you charge for weekly mowing at SP 123?", "Gardening"),
             ("RFQ - Pressure clean at SP 123", "Cleaning"),
-            ("Pricing for gardening and cleaning at SP 123", "Cleaning + Gardening"),
+            ("Pricing for gardening and cleaning at SP 123", "Cleaning & Gardening"),
             ("SP 123 정원 관리 견적 부탁드립니다", "Gardening"),
         ]:
             with self.subTest(text=text):
@@ -157,6 +204,30 @@ class ResendTest(unittest.TestCase):
         self.assertEqual(row["team"], "S1")
         self.assertEqual(row["approved"], 0)
         self.assertEqual(row["sent_date"], "")
+
+    def test_old_gardening_tree_quote_is_not_registered_twice(self):
+        work = "Please quote for tree pruning at SP 777."
+        old = self.add("S5", "a", work)
+        with self.db:
+            self.db.execute("UPDATE quotes SET service='Gardening' WHERE id=?", (old["quote_id"],))
+        resent = self.add("S5", "b", work)
+        self.assertEqual(resent["status"], "review")
+        self.assertIsNone(resent["candidate"])
+        self.assertEqual(self.db.execute("SELECT service FROM quotes").fetchall()[0][0], "Gardening")
+        self.assertEqual(self.add("S5", "c", "Please quote for handyman work at SP 777.")["status"], "registered")
+        self.assertEqual(self.db.execute("SELECT count(*) FROM quotes").fetchone()[0], 2)
+
+    def test_specialists_register_once_and_mixed_service_waits(self):
+        for index, service in enumerate(("Handyman", "Hard rubbish", "Tree services")):
+            request = f"Please quote for {service} at SP {500 + index}."
+            first = self.add("S2", str(index), request)
+            repeat = self.add("S4", str(index), request)
+            self.assertEqual((first["status"], json.loads(first["draft"])["service"]), ("registered", service))
+            self.assertEqual((repeat["status"], repeat["candidate"]), ("review", first["quote_id"]))
+        mixed = self.add("S5", "d", "Please quote for handyman and tree removal at SP 200.")
+        self.assertEqual(mixed["status"], "review")
+        self.assertFalse(json.loads(mixed["draft"])["service"])
+        self.assertEqual(self.db.execute("SELECT count(*) FROM quotes").fetchone()[0], 3)
 
     def test_conflicting_reference_not_linkable(self):
         self.add("S2", "orig", "QR00999\nPlease quote for cleaning at SP 555.")

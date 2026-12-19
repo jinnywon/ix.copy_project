@@ -8,6 +8,7 @@ from access import TEAMS
 import graph_mail
 import mail_intake
 from mail_extract import street_key
+from quote_options import OPTIONS, canonical_service
 import hashlib
 import json
 import re
@@ -23,7 +24,7 @@ from uuid import UUID
 
 ROOT = Path(__file__).resolve().parent
 APP_ID = "ix-sor-local"
-REVISION = 8
+REVISION = 12
 OPTIONAL_QUOTE_FIELDS = {
     "strata_company": 250, "strata_manager": 120, "strata_email": 254,
     "request_number": 80, "description": 4000, "due_date": 10,
@@ -38,9 +39,11 @@ TEXT_FIELDS = {
 }
 TERMINATION_FIELDS = {
     "team": 2, "site": 300, "service": 150, "requested_date": 10,
-    "ended_date": 10, "note": 2000,
+    "ended_date": 10, "note": 2000, "manager": 100,
 }
-REFUND_FIELDS = {"team": 2, "site": 300, "refund_date": 10, "note": 2000}
+REFUND_FIELDS = {"team": 2, "site": 300, "refund_date": 10, "note": 2000, "manager": 100}
+# A direct link is the only fallback. Sites are not unique across jobs or teams.
+TERMINATION_JOIN = "FROM terminations t LEFT JOIN quotes q ON q.id=t.quote_id AND q.team=t.team"
 FIELDS_BY_TABLE = {"quotes": TEXT_FIELDS, "terminations": TERMINATION_FIELDS, "refunds": REFUND_FIELDS}
 COLLECTIONS = {"/api/" + table: table for table in FIELDS_BY_TABLE}
 VIEWS = {"/", "/terminations", "/refunds", "/review", "/dashboard", "/calculator"}
@@ -55,6 +58,8 @@ ASSETS = {
     "/refunds.js": ("refunds.js", "text/javascript"),
     "/common.js": ("common.js", "text/javascript"),
     "/kakao-draft.js": ("kakao-draft.js", "text/javascript"),
+    "/service-classifier.js": ("service-classifier.js", "text/javascript"),
+    "/service-rules.json": ("service-rules.json", "application/json"),
     "/file-draft.js": ("file-draft.js", "text/javascript"),
     "/outlook-capture.js": ("outlook-capture.js", "text/javascript"),
     "/capture-site.js": ("capture-site.js", "text/javascript"),
@@ -109,6 +114,9 @@ def initialize(path):
         for field in OPTIONAL_QUOTE_FIELDS:
             if field not in columns:
                 db.execute(f"ALTER TABLE quotes ADD COLUMN {field} TEXT NOT NULL DEFAULT ''")
+        if "team_force" not in columns:
+            db.execute("""ALTER TABLE quotes ADD COLUMN team_force INTEGER NOT NULL DEFAULT 0
+                          CHECK (team_force IN (0, 1))""")
         db.execute("""CREATE TABLE IF NOT EXISTS terminations (
             id TEXT PRIMARY KEY, version INTEGER NOT NULL DEFAULT 1,
             quote_id TEXT REFERENCES quotes(id),
@@ -123,6 +131,9 @@ def initialize(path):
                 (typeof(amount_cents) = 'integer' AND amount_cents BETWEEN 0 AND 999999999999)),
             note TEXT NOT NULL
         )""")
+        for table in ("terminations", "refunds"):
+            if "manager" not in {row["name"] for row in db.execute(f"PRAGMA table_info({table})")}:
+                db.execute(f"ALTER TABLE {table} ADD COLUMN manager TEXT NOT NULL DEFAULT ''")
 
 
 class RequestError(Exception):
@@ -134,8 +145,9 @@ class RequestError(Exception):
 def validate(body, table):
     values = {}
     for key, limit in FIELDS_BY_TABLE[table].items():
-        # Preserve newer columns when an older client edits a quote.
-        if table == "quotes" and key in OPTIONAL_QUOTE_FIELDS and key not in body:
+        # A missing optional field from an older client is not a request to clear it.
+        optional = key in OPTIONAL_QUOTE_FIELDS if table == "quotes" else key == "manager"
+        if optional and key not in body:
             continue
         value = body.get(key)
         if not isinstance(value, str) or len(value) > limit:
@@ -175,13 +187,39 @@ def validate(body, table):
     if type(approved) is not bool or approved != bool(values["approved_date"]):
         raise RequestError(400, "Enter an approval date for an approved quote, or clear both fields.")
     values["approved"] = approved
+    if "team_force" in body:
+        if type(body["team_force"]) is not bool:
+            raise RequestError(400, "Check the Team Force selection.")
+        values["team_force"] = body["team_force"]
     return values
+
+
+def check_choices(table, values, existing):
+    team = values["team"]
+    if "manager" not in values:
+        if existing is not None and existing["team"] != team:
+            values["manager"] = ""
+        return
+    choices = [("manager", "sub manager")]
+    if table == "quotes":
+        choices.append(("service", "service"))
+    for field, label in choices:
+        value = values[field]
+        # Do not rewrite or reject historical values on an unrelated edit.
+        if not value or (existing is not None and existing["team"] == team and existing[field] == value):
+            continue
+        if field == "service":
+            value = canonical_service(value)
+        if value not in OPTIONS[team][field]:
+            raise RequestError(400, f"Select a {label} available for {team}.")
+        values[field] = value
 
 
 def record(row):
     data = dict(row)
-    if "approved" in data:
-        data["approved"] = bool(data["approved"])
+    for field in ("approved", "team_force"):
+        if field in data:
+            data[field] = bool(data[field])
     return data
 
 
@@ -284,6 +322,7 @@ class Handler(BaseHTTPRequestHandler):
             page = (ROOT / "index.html").read_bytes()
             profile = html.escape(json.dumps(self.user.public())).encode()
             page = page.replace(b"__SOR_ACCESS__", profile)
+            page = page.replace(b"__SOR_QUOTE_OPTIONS__", html.escape(json.dumps(OPTIONS)).encode())
             for panel in ("terminations", "refunds", "reports", "calculator"):
                 marker = f"<!-- {panel} -->".encode()
                 page = page.replace(marker, (ROOT / f"{panel}.html").read_bytes())
@@ -297,9 +336,10 @@ class Handler(BaseHTTPRequestHandler):
                         "quotes": [record(r) for r in db.execute(
                             "SELECT team, number, manager, kind, received_date, sent_date, approved, approved_date FROM quotes")],
                         "terminations": [dict(r) for r in db.execute(
-                            "SELECT team, requested_date, ended_date FROM terminations")],
+                            "SELECT t.team, t.requested_date, t.ended_date, "
+                            "coalesce(nullif(trim(t.manager), ''), q.manager, '') AS manager " + TERMINATION_JOIN)],
                         "refunds": [dict(r) for r in db.execute(
-                            "SELECT team, refund_date FROM refunds")],
+                            "SELECT team, refund_date, manager FROM refunds")],
                     }
                 return self.respond(200, result)
             except sqlite3.Error:
@@ -346,7 +386,11 @@ class Handler(BaseHTTPRequestHandler):
             table = COLLECTIONS[path]
             try:
                 with closing(connect(self.server.db_path)) as db:
-                    result = [record(r) for r in db.execute(f"SELECT * FROM {table} ORDER BY rowid DESC")]
+                    query = f"SELECT * FROM {table} ORDER BY rowid DESC"
+                    if table == "terminations":
+                        query = ("SELECT t.*, coalesce(q.manager, '') AS linked_manager "
+                                 + TERMINATION_JOIN + " ORDER BY t.rowid DESC")
+                    result = [record(r) for r in db.execute(query)]
                 return self.respond(200, result)
             except sqlite3.Error:
                 return self.respond(503, {"error": "Records could not be loaded. Try again."})
@@ -426,6 +470,7 @@ class Handler(BaseHTTPRequestHandler):
             # A reassignment must be authorized for both the stored and the proposed team.
             if existing is not None:
                 self.require_write(existing["team"])
+            check_choices(table, values, existing)
             if create and existing is not None:
                 if all(existing[key] == value for key, value in values.items()):
                     return 200, record(existing)
